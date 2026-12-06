@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jalur Lomba - Timeline Lomba Tim</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  tailwind.config = { theme: { extend: { fontFamily: { display: ['"Bricolage Grotesque"', 'sans-serif'], sans: ['"DM Sans"', 'sans-serif'] } } } }
+</script>
+<style>
+  :root{
+    --bg:#0c0e1a; --panel:#151829; --panel2:#1c2036; --line:#2a2f4a;
+    --text:#e8eaf6; --mute:#8d93b5;
+    --accent:#7c83ff; --amber:#ffb84d; --mint:#4fe0a4; --rose:#ff6b8a; --sky:#5cc8ff;
+  }
+  html{scroll-behavior:smooth}
+  body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;min-height:100vh;
+    background-image:radial-gradient(900px 500px at 70% -10%,rgba(124,131,255,.14),transparent 60%),radial-gradient(700px 400px at -10% 30%,rgba(79,224,164,.06),transparent 60%);
+    background-attachment:fixed}
+  h1,h2,h3,.font-display{font-family:'Bricolage Grotesque',sans-serif}
+  ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+
+  /* ---------- komponen dasar ---------- */
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px}
+  .input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:.55rem .75rem;font-size:.9rem;transition:border-color .2s,box-shadow .2s}
+  .input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(124,131,255,.25)}
+  textarea.input{min-height:90px;resize:vertical}
+  label.lbl{display:block;font-size:.78rem;color:var(--mute);margin-bottom:.25rem;font-weight:500}
+  .btn{display:inline-flex;align-items:center;gap:.4rem;padding:.5rem .95rem;border-radius:10px;font-weight:600;font-size:.85rem;transition:transform .15s,background .2s,box-shadow .2s;cursor:pointer;border:1px solid transparent}
+  .btn:active{transform:scale(.96)}
+  .btn:focus-visible,.input:focus-visible,[data-act]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .btn-primary{background:var(--accent);color:#0c0e1a}
+  .btn-primary:hover{box-shadow:0 6px 22px rgba(124,131,255,.45);transform:translateY(-1px)}
+  .btn-soft{background:var(--panel2);border-color:var(--line);color:var(--text)}
+  .btn-soft:hover{border-color:var(--accent)}
+  .btn-danger{background:rgba(255,107,138,.12);color:var(--rose);border-color:rgba(255,107,138,.3)}
+  .btn-danger:hover{background:rgba(255,107,138,.22)}
+  .btn-ok{background:rgba(79,224,164,.14);color:var(--mint);border-color:rgba(79,224,164,.3)}
+  .btn-ok:hover{background:rgba(79,224,164,.25)}
+  .btn-ghost{color:var(--mute);padding:.4rem .6rem;border-radius:8px}
+  .btn-ghost:hover{background:var(--panel2);color:var(--text)}
+  .btn-sm{padding:.3rem .65rem;font-size:.78rem}
+
+  .chip{display:inline-flex;align-items:center;gap:.3rem;font-size:.68rem;font-weight:700;padding:.18rem .55rem;border-radius:999px;letter-spacing:.01em;white-space:nowrap}
+  .chip.gray{background:#2a2f4a;color:var(--mute)}
+  .chip.rose{background:rgba(255,107,138,.16);color:var(--rose)}
+  .chip.amber{background:rgba(255,184,77,.16);color:var(--amber)}
+  .chip.mint{background:rgba(79,224,164,.16);color:var(--mint)}
+  .chip.indigo{background:rgba(124,131,255,.18);color:#a9aeff}
+  .chip.pulse{animation:chipPulse 1.6s infinite}
+  @keyframes chipPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,107,138,.5)}50%{box-shadow:0 0 0 6px rgba(255,107,138,0)}}
+
+  /* tingkat lomba (di atas judul) */
+  .lv{display:inline-flex;align-items:center;gap:.35rem;font-size:.7rem;font-weight:700;padding:.22rem .65rem;border-radius:8px;text-transform:uppercase;letter-spacing:.06em}
+  .lv-lokal{background:rgba(141,147,181,.16);color:#b6bbd8}
+  .lv-regional{background:rgba(92,200,255,.15);color:var(--sky)}
+  .lv-nasional{background:rgba(124,131,255,.18);color:#a9aeff}
+  .lv-internasional{background:linear-gradient(90deg,rgba(255,184,77,.22),rgba(255,107,138,.18));color:var(--amber);box-shadow:0 0 18px rgba(255,184,77,.18)}
+
+  /* ---------- TIMELINE ---------- */
+  .tl{position:relative;padding:8px 0 40px}
+  .tl::before{content:'';position:absolute;top:0;bottom:0;left:19px;width:2px;
+    background:linear-gradient(to bottom,var(--accent),var(--line) 25%,var(--line));
+    transform-origin:top;animation:drawLine 1.6s cubic-bezier(.2,.7,.2,1) both}
+  @keyframes drawLine{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+  .tl-item{display:grid;grid-template-columns:40px 1fr;margin-bottom:26px;position:relative}
+  .tl-dot{grid-column:1;grid-row:1;justify-self:center;margin-top:26px;width:14px;height:14px;border-radius:50%;
+    background:var(--accent);box-shadow:0 0 0 5px var(--bg);position:relative;z-index:1;
+    transform:scale(0);transition:transform .5s cubic-bezier(.3,1.6,.5,1) .15s}
+  .tl-item.in .tl-dot{transform:scale(1)}
+  .tl-dot.soon::after{content:'';position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--rose);animation:ring 1.8s infinite}
+  .tl-dot.soon{background:var(--rose)}
+  .tl-dot.done{background:var(--line)}
+  .tl-dot.event{background:var(--mint)}
+  @keyframes ring{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.7);opacity:0}}
+  .tl-card{grid-column:2;grid-row:1;margin-left:14px;padding:16px 18px;cursor:pointer;
+    opacity:0;transform:translateY(24px);
+    transition:opacity .6s ease,transform .6s cubic-bezier(.2,.8,.2,1),border-color .25s,box-shadow .25s}
+  .tl-item.in .tl-card{opacity:1;transform:none}
+  .tl-card:hover{border-color:var(--accent);box-shadow:0 10px 30px rgba(0,0,0,.35),0 0 0 1px var(--accent);transform:translateY(-3px)}
+  .tl-card.past{opacity:.6}
+  .tl-item.in .tl-card.past{opacity:.6}
+  .tl-card.event{border-left:3px solid var(--mint)}
+  @media(min-width:768px){
+    .tl::before{left:50%;margin-left:-1px}
+    .tl-item{grid-template-columns:1fr 40px 1fr}
+    .tl-dot{grid-column:2}
+    .tl-item.right .tl-card{grid-column:3;margin-left:22px;transform:translateX(40px)}
+    .tl-item.left .tl-card{grid-column:1;margin-left:0;margin-right:22px;transform:translateX(-40px)}
+    .tl-item.in .tl-card{transform:none}
+    .tl-item.in .tl-card:hover{transform:translateY(-3px)}
+  }
+
+  /* ---------- MODAL ---------- */
+  #modal{background:rgba(5,6,14,.72);backdrop-filter:blur(6px)}
+  #modal.open{animation:fadeIn .25s ease}
+  #modal.open #modalPanel{animation:popIn .35s cubic-bezier(.2,1.2,.3,1)}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  @keyframes popIn{from{opacity:0;transform:translateY(24px) scale(.95)}to{opacity:1;transform:none}}
+  .sec-title{font-family:'Bricolage Grotesque',sans-serif;font-weight:700;font-size:.95rem;margin-bottom:.5rem}
+  .stage-line{position:relative;padding-left:22px}
+  .stage-line::before{content:'';position:absolute;left:5px;top:6px;bottom:-14px;width:2px;background:var(--line)}
+  .stage-line:last-child::before{display:none}
+  .stage-line::after{content:'';position:absolute;left:0;top:5px;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--panel)}
+  .stage-line.past::after{background:var(--mint)}
+
+  /* ---------- NOTIF & TOAST ---------- */
+  #notifPanel{transform-origin:top right;animation:popIn .25s ease}
+  .toast{animation:toastIn .4s cubic-bezier(.2,1.2,.3,1);background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem 1rem;box-shadow:0 12px 30px rgba(0,0,0,.45);max-width:340px}
+  .toast.urgent{border-color:var(--rose)}
+  .toast.out{animation:toastOut .3s ease forwards}
+  @keyframes toastIn{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
+  @keyframes toastOut{to{opacity:0;transform:translateX(40px)}}
+  .bell-ring{animation:bell 1.2s ease 1}
+  @keyframes bell{0%,100%{transform:rotate(0)}15%{transform:rotate(16deg)}30%{transform:rotate(-14deg)}45%{transform:rotate(10deg)}60%{transform:rotate(-6deg)}}
+
+  .team-item{transition:background .2s,border-color .2s;border:1px solid transparent;cursor:pointer}
+  .team-item:hover{background:var(--panel2)}
+  .team-item.active{background:rgba(124,131,255,.14);border-color:var(--accent)}
+  .shimmer{background:linear-gradient(90deg,var(--panel) 25%,var(--panel2) 50%,var(--panel) 75%);background-size:200% 100%;animation:sh 1.3s infinite;border-radius:14px}
+  @keyframes sh{to{background-position:-200% 0}}
+
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+    .tl-card{opacity:1!important;transform:none!important}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ LOGIN / DAFTAR ============ -->
+<section id="auth" class="hidden min-h-screen items-center justify-center p-4">
+  <div class="panel w-full max-w-md p-7" style="animation:popIn .5s cubic-bezier(.2,1.2,.3,1)">
+    <div class="flex items-center gap-3 mb-1">
+      <div class="w-10 h-10 rounded-xl grid place-items-center text-xl" style="background:linear-gradient(135deg,var(--accent),var(--sky))">🏁</div>
+      <h1 class="text-2xl font-extrabold">Jalur Lomba</h1>
+    </div>
+    <p class="text-sm mb-5" style="color:var(--mute)">Pantau semua lomba yang diikuti timmu di satu timeline.</p>
+    <div class="flex gap-2 mb-4 p-1 rounded-xl" style="background:var(--bg)">
+      <button data-act="auth-tab" data-tab="login" class="btn flex-1 justify-center btn-primary" id="tabLogin">Masuk</button>
+      <button data-act="auth-tab" data-tab="register" class="btn flex-1 justify-center btn-ghost" id="tabRegister">Daftar</button>
+    </div>
+    <form data-form="auth" class="space-y-3" id="authForm">
+      <div id="nameWrap" class="hidden"><label class="lbl">Nama lengkap</label><input class="input" name="full_name" autocomplete="name"></div>
+      <div><label class="lbl">Email</label><input class="input" type="email" name="email" required autocomplete="email"></div>
+      <div><label class="lbl">Kata sandi (min. 6 karakter)</label><input class="input" type="password" name="password" required minlength="6" autocomplete="current-password"></div>
+      <p id="authMsg" class="text-sm hidden" style="color:var(--rose)"></p>
+      <button class="btn btn-primary w-full justify-center py-2.5" id="authSubmit">Masuk</button>
+    </form>
+  </div>
+</section>
+
+<!-- ============ APLIKASI ============ -->
+<div id="app" class="hidden">
+  <header class="sticky top-0 z-30 border-b" style="background:rgba(12,14,26,.85);backdrop-filter:blur(10px);border-color:var(--line)">
+    <div class="flex items-center gap-3 px-4 h-14">
+      <button class="btn btn-ghost lg:hidden" data-act="toggle-side" aria-label="Buka daftar tim">☰</button>
+      <div class="w-8 h-8 rounded-lg grid place-items-center" style="background:linear-gradient(135deg,var(--accent),var(--sky))">🏁</div>
+      <span class="font-display font-extrabold text-lg">Jalur Lomba</span>
+      <div class="flex-1"></div>
+      <span id="roleBadge" class="chip indigo hidden sm:inline-flex"></span>
+      <span id="userEmail" class="text-xs hidden md:block" style="color:var(--mute)"></span>
+      <div class="relative">
+        <button class="btn btn-soft relative" data-act="bell" id="bellBtn" aria-label="Notifikasi">🔔
+          <span id="bellCount" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] rounded-full text-[10px] font-bold grid place-items-center px-1" style="background:var(--rose);color:#fff"></span>
+        </button>
+        <div id="notifPanel" class="hidden absolute right-0 mt-2 w-[340px] max-w-[92vw] panel shadow-2xl overflow-hidden"></div>
+      </div>
+      <button class="btn btn-soft" data-act="logout">Keluar</button>
+    </div>
+  </header>
+
+  <div class="flex flex-col lg:flex-row">
+    <!-- Sidebar tim -->
+    <aside id="side" class="hidden lg:block w-full lg:w-72 shrink-0 lg:sticky lg:top-14 lg:h-[calc(100vh-56px)] overflow-y-auto border-b lg:border-b-0 lg:border-r p-4" style="border-color:var(--line);background:var(--bg)">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-display font-bold">Tim</h2>
+        <button class="btn btn-soft btn-sm admin-only hidden" data-act="teams">Kelola tim</button>
+      </div>
+      <button class="team-item w-full text-left rounded-xl px-3 py-2 mb-1 text-sm font-medium" data-act="team-filter" data-id="" id="teamAll">Semua lomba</button>
+      <div id="teamList" class="space-y-1"></div>
+    </aside>
+
+    <!-- Konten -->
+    <main class="flex-1 min-w-0 px-4 sm:px-8 py-6 max-w-5xl mx-auto w-full">
+      <div class="flex flex-wrap items-end justify-between gap-3 mb-5">
+        <div>
+          <h1 class="text-3xl font-extrabold leading-tight">Timeline lomba</h1>
+          <p id="summaryLine" class="text-sm mt-1" style="color:var(--mute)"></p>
+        </div>
+        <button class="btn btn-primary admin-only hidden" data-act="new-comp">+ Tambah lomba</button>
+      </div>
+
+      <div class="panel p-3 mb-6 grid grid-cols-1 sm:grid-cols-4 gap-2">
+        <input id="fQ" class="input sm:col-span-2" placeholder="Cari lomba, penyelenggara, tema..." aria-label="Cari lomba">
+        <select id="fLevel" class="input" aria-label="Filter tingkat">
+          <option value="">Semua tingkat</option><option value="lokal">Lokal</option><option value="regional">Regional</option><option value="nasional">Nasional</option><option value="internasional">Internasional</option>
+        </select>
+        <select id="fStatus" class="input" aria-label="Filter status">
+          <option value="">Semua status</option><option value="belum">Belum diikuti</option><option value="sudah">Sudah diikuti</option><option value="tutup">Segera ditutup (7 hari)</option>
+        </select>
+        <div class="sm:col-span-4 flex items-center justify-between text-xs" style="color:var(--mute)">
+          <span id="teamFilterNote"></span>
+          <button class="btn btn-ghost btn-sm" data-act="sort" id="sortBtn">Urutan: terbaru di atas</button>
+        </div>
+      </div>
+
+      <div id="timeline" class="tl"></div>
+    </main>
+  </div>
+</div>
+
+<!-- ============ MODAL ============ -->
+<div id="modal" class="hidden fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-6" data-act="backdrop">
+  <div id="modalPanel" class="panel w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl" role="dialog" aria-modal="true">
+    <div class="flex justify-end p-2 pb-0"><button class="btn btn-ghost" data-act="close" aria-label="Tutup">✕</button></div>
+    <div id="modalBody" class="px-5 sm:px-7 pb-6 overflow-y-auto"></div>
+  </div>
+</div>
+
+<div id="toasts" class="fixed bottom-4 right-4 z-[60] space-y-2"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
