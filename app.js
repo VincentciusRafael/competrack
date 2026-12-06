@@ -3,7 +3,7 @@
    1) Isi 2 konstanta di bawah dengan data dari Supabase
       (Project Settings > API)
    ===================================================== */
-const SUPABASE_URL = 'https://ohflajxldqrvihzeodkp.supabase.co/rest/v1/';
+const SUPABASE_URL = 'https://ohflajxldqrvihzeodkp.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_YvO86SP0ObZhanXCCWdRSg_TLa5LyqM';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
