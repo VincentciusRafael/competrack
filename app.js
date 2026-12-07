@@ -547,6 +547,7 @@ function cardHTML(it) {
     <div class="flex items-center gap-2 mb-2 flex-wrap">
       ${levelBadge(c.level)}
       ${countdown(c.registration_deadline)}
+      ${c.repo_url ? chip('🐙 GitHub', 'gray') : ''}
     </div>
 
     <h3 class="font-bold text-[1.1rem] leading-snug">
@@ -695,6 +696,302 @@ function refreshModal() {
     showComp(S.view.id);
   } else if (S.view.type === 'teams') {
     showTeams();
+  }
+}
+
+/* ---------- GITHUB ---------- */
+const GH = { cache: {} };
+
+// Terima "https://github.com/pemilik/repo", "github.com/pemilik/repo", atau "pemilik/repo".
+function parseRepo(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+
+  let m = raw.match(
+    /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[\/?#].*)?$/i
+  );
+  if (!m) m = raw.match(/^([\w.-]+)\/([\w.-]+?)(?:\.git)?$/);
+  if (!m) return null;
+
+  return {
+    owner: m[1],
+    repo: m[2],
+    url: `https://github.com/${m[1]}/${m[2]}`
+  };
+}
+
+async function ghGet(path, asText = false) {
+  const res = await fetch('https://api.github.com' + path, {
+    headers: {
+      Accept: asText
+        ? 'application/vnd.github.raw+json'
+        : 'application/vnd.github+json'
+    }
+  });
+
+  if (res.status === 404) {
+    throw new Error('Repo tidak ditemukan, atau bersifat privat.');
+  }
+
+  if (res.status === 403 || res.status === 429) {
+    throw new Error(
+      'Batas permintaan GitHub tercapai. Coba lagi beberapa menit lagi.'
+    );
+  }
+
+  if (!res.ok) throw new Error(`GitHub mengembalikan status ${res.status}.`);
+
+  return asText ? res.text() : res.json();
+}
+
+// Data repo disimpan 5 menit agar buka-tutup detail lomba tidak boros kuota API.
+async function repoInfo(r, withReadme = false) {
+  const key = `${r.owner}/${r.repo}`.toLowerCase();
+  const hit = GH.cache[key];
+
+  if (
+    hit &&
+    Date.now() - hit.t < 5 * 60e3 &&
+    (!withReadme || hit.readme !== undefined)
+  ) {
+    return hit;
+  }
+
+  const meta = await ghGet(`/repos/${r.owner}/${r.repo}`);
+
+  const [commits, readme] = await Promise.all([
+    ghGet(`/repos/${r.owner}/${r.repo}/commits?per_page=5`).catch(() => []),
+    withReadme
+      ? ghGet(`/repos/${r.owner}/${r.repo}/readme`, true).catch(() => '')
+      : Promise.resolve(hit?.readme)
+  ]);
+
+  const out = { t: Date.now(), meta, commits, readme };
+  GH.cache[key] = out;
+  return out;
+}
+
+const prettyRepoName = n =>
+  String(n || '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, c => c.toUpperCase());
+
+// Ambil judul, deskripsi, dan syarat dari README sebagai draf awal.
+function readmeToDraft(md) {
+  const clean = String(md || '')
+    .replace(/\r/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+
+  const lines = clean.split('\n');
+
+  const h1 = lines.find(l => /^#\s+\S/.test(l));
+  const title = h1
+    ? h1.replace(/^#\s+/, '').replace(/[`*_]/g, '').trim()
+    : '';
+
+  const paras = [];
+  let buf = [];
+  let inCode = false;
+
+  for (const l of lines) {
+    if (/^\s*```/.test(l)) {
+      inCode = !inCode;
+      continue;
+    }
+
+    if (inCode) continue;
+
+    if (!l.trim() || /^\s*(#|[-*+]\s|\d+\.\s|\||>)/.test(l)) {
+      if (buf.length) {
+        paras.push(buf.join(' ').trim());
+        buf = [];
+      }
+      continue;
+    }
+
+    buf.push(l.trim());
+  }
+
+  if (buf.length) paras.push(buf.join(' ').trim());
+
+  const good = paras.filter(x => x.length > 30);
+
+  const description = good.slice(0, 4).join('\n\n').slice(0, 1500);
+
+  const reqIdx = lines.findIndex(l =>
+    /^#{1,6}\s+.*(syarat|ketentuan|persyaratan|peraturan|requirement|rules?)/i.test(l)
+  );
+
+  const requirements = [];
+
+  if (reqIdx >= 0) {
+    for (let i = reqIdx + 1; i < lines.length; i++) {
+      if (/^#{1,6}\s/.test(lines[i])) break;
+
+      const m = lines[i].match(/^\s*(?:[-*+]|\d+\.)\s+(.*\S)/);
+      if (m) requirements.push(m[1].replace(/[`*_]/g, '').trim());
+      if (requirements.length >= 15) break;
+    }
+  }
+
+  return {
+    title,
+    summary: good[0] ? good[0].slice(0, 240) : '',
+    description,
+    requirements: requirements.join('\n')
+  };
+}
+
+function setGhStatus(msg, isError = false) {
+  const el = $('#ghStatus');
+  if (!el) return;
+
+  el.textContent = msg;
+  el.style.color = isError ? 'var(--rose)' : 'var(--mint)';
+  el.classList.remove('hidden');
+}
+
+// Isi formulir dari repo. Kolom yang sudah terisi tidak ditimpa.
+async function importFromRepo() {
+  const form = $('form[data-form="comp"]');
+  if (!form) return;
+
+  const input = $('[name=repo_url]', form);
+  const r = parseRepo(input.value);
+
+  if (!r) {
+    setGhStatus(
+      'Format tautan tidak dikenali. Contoh: https://github.com/pemilik/nama-repo',
+      true
+    );
+    return;
+  }
+
+  setGhStatus('Mengambil data dari GitHub…');
+
+  try {
+    const { meta, readme } = await repoInfo(r, true);
+    const d = readmeToDraft(readme);
+
+    input.value = r.url;
+
+    const filled = [];
+
+    const put = (name, val, label) => {
+      const el = $(`[name=${name}]`, form);
+
+      if (el && val && !el.value.trim()) {
+        el.value = val;
+        filled.push(label);
+      }
+    };
+
+    put('title', d.title || prettyRepoName(meta.name), 'judul');
+    put('summary', meta.description || d.summary, 'ringkasan');
+    put('description', d.description, 'deskripsi');
+    put('requirements', d.requirements, 'syarat');
+
+    setGhStatus(
+      filled.length
+        ? `Terhubung ke ${meta.full_name}. Terisi: ${filled.join(', ')}. ` +
+          'Lengkapi tingkat, tanggal, dan info lain secara manual.'
+        : `Terhubung ke ${meta.full_name}. Kolom yang sudah terisi tidak ditimpa.`
+    );
+  } catch (err) {
+    setGhStatus(err.message || 'Gagal mengambil data dari GitHub.', true);
+  }
+}
+
+// Kartu info repo di detail lomba (dimuat setelah modal tampil).
+async function fillRepoBox(url) {
+  const box = $('#ghBox');
+  if (!box) return;
+
+  const r = parseRepo(url);
+
+  if (!r) {
+    box.textContent = 'Tautan repo tidak valid.';
+    return;
+  }
+
+  const name = `${esc(r.owner)}/${esc(r.repo)}`;
+
+  const open = `<a
+    class="btn btn-soft btn-sm"
+    target="_blank"
+    rel="noopener noreferrer"
+    href="${esc(r.url)}"
+  >Buka di GitHub</a>`;
+
+  try {
+    const { meta, commits } = await repoInfo(r);
+
+    if (!box.isConnected) return;
+
+    const when = iso => (iso ? fmt(String(iso).slice(0, 10)) : '-');
+
+    const list = (Array.isArray(commits) ? commits : []).map(cm => {
+      const msg = String(cm.commit?.message || '').split('\n')[0].slice(0, 80);
+
+      return `<li class="flex items-start justify-between gap-3">
+        <a
+          class="underline min-w-0 truncate"
+          style="color:#c5c9e4"
+          target="_blank"
+          rel="noopener noreferrer"
+          href="${esc(cm.html_url)}"
+        >${esc(msg)}</a>
+        <span class="text-xs shrink-0" style="color:var(--mute)">
+          ${esc(cm.commit?.author?.name || '')} · ${when(cm.commit?.author?.date)}
+        </span>
+      </li>`;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="font-semibold" style="color:var(--text)">🐙 ${name}</div>
+          <div class="text-xs mt-0.5">
+            ${esc(meta.description || 'Repo ini belum punya deskripsi.')}
+          </div>
+        </div>
+        ${open}
+      </div>
+
+      <div class="flex flex-wrap gap-1.5 mt-2.5">
+        ${meta.language ? chip(esc(meta.language), 'indigo') : ''}
+        ${chip('⭐ ' + (meta.stargazers_count ?? 0))}
+        ${chip('🍴 ' + (meta.forks_count ?? 0))}
+        ${chip('🐞 ' + (meta.open_issues_count ?? 0) + ' isu')}
+        ${chip('Update terakhir ' + when(meta.pushed_at))}
+      </div>
+
+      ${
+        list
+          ? `<div class="text-xs font-semibold mt-3 mb-1.5" style="color:var(--text)">
+              Commit terbaru
+            </div>
+            <ul class="text-sm space-y-1">${list}</ul>`
+          : ''
+      }
+    `;
+  } catch (err) {
+    if (!box.isConnected) return;
+
+    box.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="font-semibold" style="color:var(--text)">🐙 ${name}</div>
+          <div class="text-xs mt-0.5" style="color:var(--rose)">
+            ${esc(err.message || 'Gagal memuat data repo.')}
+          </div>
+        </div>
+        ${open}
+      </div>`;
   }
 }
 
@@ -915,6 +1212,19 @@ function showComp(id) {
         : ''
     }
 
+    ${
+      c.repo_url
+        ? `<div class="mb-5">
+            <div class="sec-title">Repositori proyek</div>
+            <div
+              id="ghBox"
+              class="rounded-xl p-3 text-sm"
+              style="background:var(--bg);color:var(--mute)"
+            >Memuat data repo…</div>
+          </div>`
+        : ''
+    }
+
     <div class="mb-2">
       <div class="sec-title">Tim yang mengikuti</div>
       <div class="space-y-2">${partsHTML}</div>
@@ -969,6 +1279,8 @@ function showComp(id) {
         : ''
     }
   `);
+
+  fillRepoBox(c.repo_url);
 }
 
 /* --- form lomba (admin) --- */
@@ -1013,6 +1325,36 @@ function showCompForm(id) {
     </h2>
 
     <form data-form="comp" data-id="${id || ''}" class="space-y-3">
+      <div
+        class="rounded-xl p-3"
+        style="background:var(--bg);border:1px dashed var(--line)"
+      >
+        <label class="lbl">🐙 Repo GitHub proyek (opsional)</label>
+
+        <div class="flex gap-2">
+          <input
+            class="input"
+            name="repo_url"
+            placeholder="https://github.com/pemilik/nama-repo"
+            value="${esc(c.repo_url)}"
+          >
+
+          <button
+            type="button"
+            class="btn btn-soft shrink-0"
+            data-act="gh-import"
+          >Ambil data</button>
+        </div>
+
+        <p class="text-xs mt-1.5" style="color:var(--mute)">
+          Judul, ringkasan, deskripsi, dan syarat diisi dari README bila
+          kolomnya masih kosong. Sisanya bisa kamu sesuaikan. Tautan repo
+          tetap tersimpan dan tampil di detail lomba.
+        </p>
+
+        <p id="ghStatus" class="text-xs mt-1.5 hidden"></p>
+      </div>
+
       <div>
         <label class="lbl">Judul lomba *</label>
         <input
@@ -1180,6 +1522,24 @@ async function saveComp(form) {
     registration_deadline: f.registration_deadline || null,
     submission_deadline: f.submission_deadline || null
   };
+
+  // Kolom repo_url harus ada di database (lihat migration-github.sql).
+  // Dikirim hanya bila diisi, atau bila kolomnya memang sudah ada.
+  const repo = parseRepo(f.repo_url);
+
+  if (String(f.repo_url || '').trim() && !repo) {
+    throw new Error(
+      'Tautan repo GitHub tidak valid. Contoh: https://github.com/pemilik/nama-repo'
+    );
+  }
+
+  const repoColumnExists = S.comps.some(x => 'repo_url' in x);
+
+  if (repo) {
+    payload.repo_url = repo.url;
+  } else if (repoColumnExists) {
+    payload.repo_url = null;
+  }
 
   let id = form.dataset.id;
 
@@ -1604,7 +1964,8 @@ document.addEventListener('click', async e => {
     'new-comp', 'edit-comp', 'teams',
     'stage-add', 'stage-del', 'stage-tpl',
     'del-comp', 'part-lolos', 'part-gugur',
-    'part-del', 'team-del', 'member-del'
+    'part-del', 'team-del', 'member-del',
+    'gh-import'
   ]);
 
   if (adminOnlyActions.has(act) && !isAdmin()) {
@@ -1690,6 +2051,10 @@ document.addEventListener('click', async e => {
 
       case 'teams':
         showTeams();
+        break;
+
+      case 'gh-import':
+        await importFromRepo();
         break;
 
       case 'stage-add':
@@ -1894,6 +2259,14 @@ document.addEventListener('change', async e => {
     await loadAll();
     renderAll();
   } catch (_) {}
+});
+
+// Enter di kolom repo = ambil data, bukan kirim formulir.
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target?.name === 'repo_url') {
+    e.preventDefault();
+    if (isAdmin()) importFromRepo();
+  }
 });
 
 $('#fQ').addEventListener('input', e => {
