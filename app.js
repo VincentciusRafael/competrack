@@ -93,26 +93,38 @@ const stagesOf = id =>
     .filter(s => s.competition_id === id)
     .sort((a, b) => a.position - b.position);
 
-const memberById = id => S.members.find(m => m.id === id);
-
+const memberById = id =>
+  S.members.find(m => String(m.id) === String(id));
 
 // Keikutsertaan = sekelompok anggota terpilih (tabel participation_members).
+// String() dipakai agar UUID/ID tetap cocok meskipun tipe data berbeda.
 const memberIdsOfPart = p => {
   const ids = S.pm
-    .filter(x => x.participation_id === p.id)
-    .map(x => x.member_id);
-  return ids;
+    .filter(x => String(x.participation_id) === String(p.id))
+    .map(x => x.member_id)
+    .filter(id => id !== null && id !== undefined);
+
+  // Kompatibilitas dengan data lama yang menyimpan satu anggota langsung
+  // di tabel participations, sebelum tabel relasi participation_members.
+  if (!ids.length && p.member_id) ids.push(p.member_id);
+  if (!ids.length && p.team_member_id) ids.push(p.team_member_id);
+  if (!ids.length && Array.isArray(p.member_ids)) ids.push(...p.member_ids);
+
+  return [...new Set(ids.map(String))];
 };
 
 const partMembers = p =>
   memberIdsOfPart(p).map(memberById).filter(Boolean);
 
-const partHasMember = (p, mid) => memberIdsOfPart(p).includes(mid);
+const partHasMember = (p, mid) =>
+  memberIdsOfPart(p).includes(String(mid));
 
 // Nama peserta untuk ditampilkan: "Andi, Budi, Citra".
 const partNames = p => {
+  const ids = memberIdsOfPart(p);
   const ms = partMembers(p);
-  return ms.length ? ms.map(m => m.name).join(', ') : '(anggota dihapus)';
+  if (ms.length) return ms.map(m => m.name).join(', ');
+  return ids.length ? '(data anggota tidak ditemukan)' : '(data peserta belum tersedia)';
 };
 
 const partById = id => S.parts.find(p => p.id === id);
@@ -404,15 +416,9 @@ async function loadAll() {
           .from(table)
           .select('*');
 
-        // Tabel baru: jika migration belum dijalankan, jangan gagalkan seluruh app.
-        if (error && table === 'participation_members') {
-          console.warn(
-            '[Jalur Lomba] Tabel participation_members belum ada. ' +
-            'Jalankan migration-pilih-anggota.sql di Supabase.'
-          );
-          return [];
-        }
-
+        // Jangan menyamarkan error tabel relasi sebagai data kosong.
+        // Jika SELECT ditolak RLS atau tabel belum tersedia, tampilkan error
+        // agar sumber masalah bisa diperbaiki, bukan menulis '(anggota dihapus)'.
         if (error) {
           throw {
             table,
@@ -430,8 +436,11 @@ async function loadAll() {
     const table = failure?.table || 'tidak diketahui';
     const message = errorText(failure);
 
+    const hint = table === 'participation_members'
+      ? ' Periksa tabel participation_members dan kebijakan SELECT (RLS) di Supabase.'
+      : '';
     toast(
-      `⚠️ Gagal memuat tabel <b>${esc(table)}</b>: ${esc(message)}`,
+      `⚠️ Gagal memuat tabel <b>${esc(table)}</b>: ${esc(message)}${hint}`,
       true
     );
 
