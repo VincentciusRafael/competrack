@@ -9,8 +9,8 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 /* ---------- STATE ---------- */
 const S = {
   user: null, profile: null,
-  comps: [], stages: [], teams: [], members: [], parts: [], events: [],
-  f: { q: '', level: '', status: '', team: '' },
+  comps: [], stages: [], members: [], parts: [], pm: [], events: [],
+  f: { q: '', level: '', status: '', member: '' },
   desc: true, view: null, booted: null,
 };
 
@@ -63,11 +63,20 @@ const LEVELS = {
   internasional: { l: 'Internasional', i: '🌏' },
 };
 
+// Label tingkat kompetisi seperti pada versi original.
 const levelBadge = k => {
-  const key = LEVELS[k] ? k : 'nasional';
-  const v = LEVELS[key];
-  return `<span class="lv lv-${key}">${v.i} ${v.l}</span>`;
+  const item = LEVELS[k] || LEVELS.nasional;
+  const tone = k === 'internasional' ? 'amber' : 'indigo';
+  return chip(`${item.i} ${item.l.toUpperCase()}`, tone);
 };
+
+// Status keikutsertaan untuk kartu timeline dan filter.
+function participationStatusBadge(parts) {
+  const status = compStatus(parts);
+  if (status === 'belum') return chip('⭕ Belum diikuti', 'gray');
+  if (status === 'berjalan') return chip('🟢 Sedang diikuti', 'mint');
+  return chip('✓ Sudah diikuti', 'indigo');
+}
 
 function countdown(d) {
   const n = daysLeft(d);
@@ -84,11 +93,75 @@ const stagesOf = id =>
     .filter(s => s.competition_id === id)
     .sort((a, b) => a.position - b.position);
 
-const teamName = id =>
-  S.teams.find(t => t.id === id)?.name || '(tim dihapus)';
+const memberById = id => S.members.find(m => m.id === id);
 
-const membersOf = id =>
-  S.members.filter(m => m.team_id === id);
+
+// Keikutsertaan = sekelompok anggota terpilih (tabel participation_members).
+const memberIdsOfPart = p => {
+  const ids = S.pm
+    .filter(x => x.participation_id === p.id)
+    .map(x => x.member_id);
+  return ids;
+};
+
+const partMembers = p =>
+  memberIdsOfPart(p).map(memberById).filter(Boolean);
+
+const partHasMember = (p, mid) => memberIdsOfPart(p).includes(mid);
+
+// Nama peserta untuk ditampilkan: "Andi, Budi, Citra".
+const partNames = p => {
+  const ms = partMembers(p);
+  return ms.length ? ms.map(m => m.name).join(', ') : '(anggota dihapus)';
+};
+
+const partById = id => S.parts.find(p => p.id === id);
+
+const eventWho = e => {
+  const p = partById(e.participation_id);
+  return p ? partNames(p) : '(anggota dihapus)';
+};
+
+// Status lomba untuk sekumpulan keikutsertaan (peserta terpilih, atau semua).
+//   belum    : belum ada peserta yang terdaftar
+//   berjalan : masih ada keikutsertaan berstatus terdaftar
+//   selesai  : semua keikutsertaan sudah gugur atau juara
+function compStatus(parts) {
+  if (!parts.length) return 'belum';
+  return parts.some(p => p.status === 'terdaftar') ? 'berjalan' : 'selesai';
+}
+
+const isOut = p => p?.status === 'gugur';
+
+// Nama peserta untuk tampilan: tetap normal saat gugur; hanya status (label) yang berubah.
+const partNamesHTML = p => isOut(p)
+  ? `${esc(partNames(p))} <span class="chip rose">Gugur</span>`
+  : esc(partNames(p));
+
+const reasonText = p => (p.elimination_reason || '').trim() || '-';
+
+// Notifikasi sistem. Lewat service worker agar jalan di Android/Chrome mobile
+// (new Notification() dilarang di sana). Cadangan: Notification biasa.
+async function systemNotify(title, body, tag) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+  const opts = { body, tag, icon: 'icon-192.png', badge: 'icon-192.png' };
+
+  try {
+    const reg = 'serviceWorker' in navigator
+      ? await navigator.serviceWorker.getRegistration()
+      : null;
+
+    if (reg?.active) {
+      await reg.showNotification(title, opts);
+      return;
+    }
+  } catch (_) {}
+
+  try {
+    new Notification(title, opts);
+  } catch (_) {}
+}
 
 function toast(msg, urgent = false) {
   const el = document.createElement('div');
@@ -248,7 +321,6 @@ sb.auth.onAuthStateChange((_event, session) => {
 
     S.comps = [];
     S.stages = [];
-    S.teams = [];
     S.members = [];
     S.parts = [];
     S.events = [];
@@ -317,10 +389,10 @@ async function loadAll() {
   const names = [
     'competitions',
     'competition_stages',
-    'teams',
     'team_members',
     'participations',
-    'timeline_events'
+    'timeline_events',
+    'participation_members'
   ];
 
   let results;
@@ -331,6 +403,15 @@ async function loadAll() {
         const { data, error } = await sb
           .from(table)
           .select('*');
+
+        // Tabel baru: jika migration belum dijalankan, jangan gagalkan seluruh app.
+        if (error && table === 'participation_members') {
+          console.warn(
+            '[Jalur Lomba] Tabel participation_members belum ada. ' +
+            'Jalankan migration-pilih-anggota.sql di Supabase.'
+          );
+          return [];
+        }
 
         if (error) {
           throw {
@@ -365,17 +446,25 @@ async function loadAll() {
   [
     S.comps,
     S.stages,
-    S.teams,
     S.members,
     S.parts,
-    S.events
+    S.events,
+    S.pm
   ] = results;
+
+  // Urutan tetap (pendaftaran): UPDATE status di Postgres bisa memindahkan
+  // baris ke akhir hasil SELECT, sehingga peserta gugur "berpindah tempat".
+  const byRegistered = (a, b) =>
+    String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+    String(a.id).localeCompare(String(b.id));
+  S.parts.sort(byRegistered);
+  S.pm.sort(byRegistered);
 
   return results;
 }
 
 function renderAll() {
-  renderTeams();
+  renderMembers();
   renderTimeline();
   renderBell();
 }
@@ -386,94 +475,78 @@ async function reload() {
   refreshModal();
 }
 
-/* ---------- SIDEBAR TIM ---------- */
-function renderTeams() {
-  $('#teamAll').classList.toggle('active', !S.f.team);
+/* ---------- SIDEBAR ANGGOTA ---------- */
+function renderMembers() {
+  // Anggota yang dipilih bisa hilang (mis. dikeluarkan).
+  if (S.f.member && !memberById(S.f.member)) S.f.member = '';
 
-  $('#teamList').innerHTML = S.teams.map(t => {
-    const ms = membersOf(t.id);
-    const active = S.f.team === t.id;
-    const n = S.parts.filter(p => p.team_id === t.id).length;
+  $('#memberAll').classList.toggle('active', !S.f.member);
 
-    return `<div>
-      <button
-        class="team-item w-full text-left rounded-xl px-3 py-2 ${active ? 'active' : ''}"
-        data-act="team-filter"
-        data-id="${t.id}"
-      >
-        <div class="text-sm font-semibold">${esc(t.name)}</div>
-        <div class="text-xs" style="color:var(--mute)">
-          ${ms.length} anggota, ${n} lomba
-        </div>
-      </button>
+  $('#memberList').innerHTML = S.members.map(m => {
+    const active = S.f.member === m.id;
+    const n = S.parts.filter(p => partHasMember(p, m.id)).length;
 
-      ${
-        active
-          ? `<div class="pl-4 py-1 space-y-0.5 text-xs" style="color:var(--mute)">
-              ${
-                ms.map(m =>
-                  `<div>${esc(m.name)}${
-                    m.role
-                      ? ` <span style="opacity:.6">(${esc(m.role)})</span>`
-                      : ''
-                  }</div>`
-                ).join('') || 'Belum ada anggota'
-              }
-            </div>`
-          : ''
-      }
-    </div>`;
+    return `<button
+      class="team-item w-full text-left rounded-xl px-3 py-2 ${active ? 'active' : ''}"
+      data-act="member-filter"
+      data-id="${m.id}"
+    >
+      <div class="text-sm font-semibold">${esc(m.name)}</div>
+      <div class="text-xs" style="color:var(--mute)">
+        ${m.role ? esc(m.role) + ', ' : ''}${n} lomba
+      </div>
+    </button>`;
   }).join('') || `
     <p class="text-xs px-2" style="color:var(--mute)">
-      Belum ada tim.
+      Belum ada anggota.
     </p>
   `;
 }
 
 /* ---------- TIMELINE ---------- */
 function buildItems() {
-  const { q, level, status, team } = S.f;
+  const { q, level, status, member } = S.f;
   const items = [];
+
+  // Keikutsertaan yang masuk cakupan filter anggota.
+  const inScope = p =>
+    Boolean(p) && (!member || partHasMember(p, member));
 
   S.comps.forEach(c => {
     const parts = S.parts.filter(
       p => p.competition_id === c.id
     );
 
-    const dl = daysLeft(c.registration_deadline);
+    const scoped = parts.filter(inScope);
 
     if (level && c.level !== level) return;
 
     if (
       q &&
-      !`${c.title} ${c.organizer} ${c.theme} ${c.category}`
+      !`${c.title} ${c.organizer} ${c.category} ${c.summary}`
         .toLowerCase()
         .includes(q.toLowerCase())
     ) return;
 
-    if (status === 'belum' && parts.length) return;
-    if (status === 'sudah' && !parts.length) return;
+    // Status dihitung dari keikutsertaan dalam cakupan filter.
+    if (status && compStatus(scoped) !== status) return;
 
-    if (
-      status === 'tutup' &&
-      !(dl !== null && dl >= 0 && dl <= 7)
-    ) return;
-
-    if (team && !parts.some(p => p.team_id === team)) return;
+    // Filter anggota tanpa status: hanya lomba yang diikuti.
+    if (member && !status && !scoped.length) return;
 
     const date =
       c.registration_deadline ||
       c.submission_deadline ||
       c.created_at?.slice(0, 10);
 
-    items.push({ kind: 'comp', date, c, parts });
+    items.push({ kind: 'comp', date, c, parts, scoped });
 
     if (status === 'belum') return;
 
     S.events.filter(e =>
       e.competition_id === c.id &&
       e.event_date &&
-      (!team || e.team_id === team)
+      inScope(partById(e.participation_id))
     ).forEach(e => {
       items.push({
         kind: 'event',
@@ -523,20 +596,29 @@ function cardHTML(it) {
       </p>
 
       <p class="text-xs mt-2 font-semibold" style="color:var(--mint)">
-        👥 ${esc(teamName(it.e.team_id))}
+        👥 ${(() => {
+          const ep = partById(it.e.participation_id);
+          return ep ? partNamesHTML(ep) : esc(eventWho(it.e));
+        })()}
       </p>
     </div>`;
   }
 
   const n = daysLeft(it.date);
 
-  const followed = it.parts.length
-    ? `<span class="text-xs font-semibold" style="color:var(--mint)">
-        ✅ Diikuti: ${it.parts.map(p => esc(teamName(p.team_id))).join(', ')}
+  const statusParts = it.scoped || it.parts;
+  const eliminated = statusParts.filter(p => p.status === 'gugur');
+
+  const namesLine = statusParts.length
+    ? `<span class="text-xs font-semibold" style="color:var(--text)">
+        👥 ${statusParts.map(partNamesHTML).join(' · ')}
       </span>`
-    : `<span class="text-xs" style="color:var(--mute)">
-        ⭕ Belum diikuti
-      </span>`;
+    : participationStatusBadge(statusParts);
+
+  const reasons = eliminated.map(p => `
+    <p class="text-xs mt-2" style="color:var(--rose)">
+      ✖ ${esc(partNames(p))} gugur · Alasan: ${esc(reasonText(p))}
+    </p>`).join('');
 
   return `<div
     class="tl-card panel ${n !== null && n < 0 ? 'past' : ''}"
@@ -546,6 +628,7 @@ function cardHTML(it) {
   >
     <div class="flex items-center gap-2 mb-2 flex-wrap">
       ${levelBadge(c.level)}
+      ${participationStatusBadge(statusParts)}
       ${countdown(c.registration_deadline)}
       ${c.repo_url ? chip('🐙 GitHub', 'gray') : ''}
     </div>
@@ -562,10 +645,13 @@ function cardHTML(it) {
     ${
       c.summary
         ? `<p class="text-sm mt-2 line-clamp-2" style="color:#b9bedb">
+            <span class="font-semibold" style="color:var(--text)">Tantangan:</span>
             ${esc(c.summary)}
           </p>`
         : ''
     }
+
+    ${reasons}
 
     <div
       class="text-xs mt-3 pt-2 border-t flex flex-wrap justify-between gap-1"
@@ -575,7 +661,7 @@ function cardHTML(it) {
         Tutup daftar:
         <b style="color:var(--text)">${fmt(c.registration_deadline)}</b>
       </span>
-      ${followed}
+      ${namesLine}
     </div>
   </div>`;
 }
@@ -585,26 +671,19 @@ let io;
 function renderTimeline() {
   const items = buildItems();
 
-  const total = S.comps.length;
-  const followed = new Set(
-    S.parts.map(p => p.competition_id)
-  ).size;
-
-  const soon = S.comps.filter(c => {
-    const d = daysLeft(c.registration_deadline);
-    return d !== null && d >= 0 && d <= 7;
-  }).length;
+  const shown = new Set(items.map(it => it.c.id)).size;
 
   $('#summaryLine').textContent =
-    `${total} lomba, ${followed} sudah diikuti, ${soon} segera ditutup`;
+    `${shown} dari ${S.comps.length} lomba ditampilkan`;
 
   $('#sortBtn').textContent =
     'Urutan: ' + (S.desc ? 'terbaru di atas' : 'terlama di atas');
 
-  $('#teamFilterNote').textContent =
-    S.f.team
-      ? `Menampilkan lomba tim ${teamName(S.f.team)}`
-      : '';
+  const notes = [];
+  if (S.f.member) notes.push(`anggota ${memberById(S.f.member)?.name || ''}`);
+
+  $('#memberFilterNote').textContent =
+    notes.length ? `Menampilkan lomba ${notes.join(' · ')}` : '';
 
   if (!items.length) {
     $('#timeline').innerHTML = `
@@ -694,8 +773,8 @@ function refreshModal() {
 
   if (S.view.type === 'comp') {
     showComp(S.view.id);
-  } else if (S.view.type === 'teams') {
-    showTeams();
+  } else if (S.view.type === 'members') {
+    showMembers();
   }
 }
 
@@ -891,7 +970,7 @@ async function importFromRepo() {
     };
 
     put('title', d.title || prettyRepoName(meta.name), 'judul');
-    put('summary', meta.description || d.summary, 'ringkasan');
+    put('summary', meta.description || d.summary, 'tantangan');
     put('description', d.description, 'deskripsi');
     put('requirements', d.requirements, 'syarat');
 
@@ -998,7 +1077,11 @@ async function fillRepoBox(url) {
 /* --- detail lomba --- */
 function partLabel(p) {
   if (p.status === 'gugur') {
-    return chip('Gugur', 'rose');
+    const at = S.stages.find(x => x.id === p.current_stage_id);
+    return chip(at ? 'Gugur di tahap ' + esc(at.name) : 'Gugur', 'rose') +
+      `<div class="text-xs mt-1.5" style="color:var(--mute)">
+        Alasan: <span style="color:var(--text)">${esc(reasonText(p))}</span>
+      </div>`;
   }
 
   if (p.status === 'juara') {
@@ -1032,9 +1115,23 @@ function showComp(id) {
     .map(x => x.trim())
     .filter(Boolean);
 
-  const free = S.teams.filter(t =>
-    !parts.some(p => p.team_id === t.id)
-  );
+  // Anggota yang sudah terdaftar di lomba ini tidak bisa dipilih lagi.
+  const taken = new Set(parts.flatMap(memberIdsOfPart));
+
+  const pickerGroups = `<div class="flex flex-wrap gap-1.5 mb-2">
+    ${S.members.map(m => {
+      const off = taken.has(m.id);
+      return `<label
+        class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm"
+        style="background:var(--panel2);${off ? 'opacity:.4' : 'cursor:pointer'}"
+      >
+        <input type="checkbox" name="member" value="${m.id}" ${off ? 'disabled' : ''}>
+        ${esc(m.name)}${m.role ? ` <span style="opacity:.6">(${esc(m.role)})</span>` : ''}
+      </label>`;
+    }).join('')}
+  </div>`;
+
+  const hasFreeMember = S.members.some(m => !taken.has(m.id));
 
   const info = (k, v) => v
     ? `<div class="rounded-lg p-2.5" style="background:var(--bg)">
@@ -1087,7 +1184,7 @@ function showComp(id) {
     >
       <div>
         <div class="font-semibold text-sm">
-          👥 ${esc(teamName(p.team_id))}
+          👥 ${esc(partNames(p))}
         </div>
         <div class="mt-1">${partLabel(p)}</div>
       </div>
@@ -1096,18 +1193,34 @@ function showComp(id) {
         ${actions}
         ${del}
       </div>
+
+      <form
+        data-form="part-gugur"
+        data-id="${p.id}"
+        class="hidden w-full flex flex-col sm:flex-row gap-2"
+      >
+        <input
+          class="input"
+          name="reason"
+          maxlength="300"
+          placeholder="Alasan tidak lolos / gugur (opsional)"
+          aria-label="Alasan gugur"
+        >
+        <div class="flex gap-2 shrink-0">
+          <button class="btn btn-danger btn-sm">Simpan gugur</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-act="part-gugur-cancel">Batal</button>
+        </div>
+      </form>
     </div>`;
   }).join('') || `
     <p class="text-sm" style="color:var(--mute)">
-      Belum ada tim yang mengikuti lomba ini.
+      Belum ada peserta yang mengikuti lomba ini.
     </p>
   `;
 
   openModal(`
     <div class="mb-4">
-      ${levelBadge(c.level)}
-
-      <h2 class="text-2xl sm:text-[1.7rem] font-extrabold leading-tight mt-2">
+      <h2 class="text-2xl sm:text-[1.7rem] font-extrabold leading-tight">
         ${esc(c.title)}
       </h2>
 
@@ -1117,11 +1230,6 @@ function showComp(id) {
 
       <div class="flex gap-2 mt-3 flex-wrap">
         ${countdown(c.registration_deadline)}
-        ${
-          parts.length
-            ? chip('✅ Sudah diikuti', 'mint')
-            : chip('⭕ Belum diikuti', 'gray')
-        }
       </div>
     </div>
 
@@ -1131,7 +1239,7 @@ function showComp(id) {
             class="rounded-xl p-4 mb-5"
             style="background:linear-gradient(135deg,rgba(124,131,255,.16),rgba(92,200,255,.07));border:1px solid rgba(124,131,255,.3)"
           >
-            <div class="sec-title">Ringkasan</div>
+            <div class="sec-title">Permasalahan / tantangan yang diselesaikan</div>
             <p class="text-sm leading-relaxed">${esc(c.summary)}</p>
           </div>`
         : ''
@@ -1145,7 +1253,6 @@ function showComp(id) {
           c.submission_deadline ? fmt(c.submission_deadline) : ''
         )
       }
-      ${info('Tema', esc(c.theme))}
       ${info('Kategori', esc(c.category))}
       ${
         c.link
@@ -1226,32 +1333,36 @@ function showComp(id) {
     }
 
     <div class="mb-2">
-      <div class="sec-title">Tim yang mengikuti</div>
+      <div class="sec-title">${
+        parts.length
+          ? '👥 ' + parts.map(p => esc(partNames(p))).join(' · ')
+          : 'Belum ada peserta terpilih'
+      }</div>
       <div class="space-y-2">${partsHTML}</div>
 
       ${
         isAdmin()
           ? (
-              free.length
+              hasFreeMember
                 ? `<form
                     data-form="part-add"
                     data-id="${id}"
-                    class="flex gap-2 mt-3"
+                    class="mt-3 rounded-xl p-3"
+                    style="background:var(--bg)"
                   >
-                    <select name="team" class="input" required>
-                      <option value="">Pilih tim...</option>
-                      ${free.map(t =>
-                        `<option value="${t.id}">${esc(t.name)}</option>`
-                      ).join('')}
-                    </select>
+                    <div class="text-sm font-semibold mb-2">
+                      Pilih anggota yang ikut lomba ini
+                    </div>
 
-                    <button class="btn btn-primary shrink-0">
+                    ${pickerGroups}
+
+                    <button class="btn btn-primary mt-1">
                       Tandai sudah diikuti
                     </button>
                   </form>`
                 : `<p class="text-xs mt-3" style="color:var(--mute)">
-                    Semua tim sudah terdaftar, atau belum ada tim.
-                    Tambah tim lewat "Kelola tim".
+                    Semua anggota sudah terdaftar, atau belum ada anggota.
+                    Tambah anggota lewat "Kelola anggota".
                   </p>`
             )
           : ''
@@ -1347,7 +1458,7 @@ function showCompForm(id) {
         </div>
 
         <p class="text-xs mt-1.5" style="color:var(--mute)">
-          Judul, ringkasan, deskripsi, dan syarat diisi dari README bila
+          Judul, tantangan, deskripsi, dan syarat diisi dari README bila
           kolomnya masih kosong. Sisanya bisa kamu sesuaikan. Tautan repo
           tetap tersimpan dan tampil di detail lomba.
         </p>
@@ -1398,15 +1509,6 @@ function showCompForm(id) {
         </div>
 
         <div>
-          <label class="lbl">Tema (jika ada)</label>
-          <input
-            class="input"
-            name="theme"
-            value="${esc(c.theme)}"
-          >
-        </div>
-
-        <div>
           <label class="lbl">Tutup pendaftaran</label>
           <input
             type="date"
@@ -1439,11 +1541,12 @@ function showCompForm(id) {
       </div>
 
       <div>
-        <label class="lbl">Ringkasan singkat</label>
+        <label class="lbl">Permasalahan / tantangan yang diselesaikan</label>
         <textarea
           class="input"
           name="summary"
           style="min-height:70px"
+          placeholder="mis. Peserta diminta membangun solusi untuk mengurangi antrean layanan kesehatan di puskesmas."
         >${esc(c.summary)}</textarea>
       </div>
 
@@ -1514,7 +1617,6 @@ async function saveComp(form) {
     level: f.level,
     organizer: f.organizer,
     category: f.category,
-    theme: f.theme,
     summary: f.summary,
     description: f.description,
     requirements: f.requirements,
@@ -1625,15 +1727,18 @@ async function saveComp(form) {
 }
 
 /* --- alur lolos / gugur otomatis --- */
-async function partAdd(compId, teamId) {
+async function partAdd(compId, memberIds) {
   assertAdmin();
+
+  if (!memberIds.length) {
+    throw new Error('Pilih minimal satu anggota.');
+  }
 
   const first = stagesOf(compId)[0];
 
   const p = await run(
     sb.from('participations')
       .insert({
-        team_id: teamId,
         competition_id: compId,
         current_stage_id: first?.id || null
       })
@@ -1641,11 +1746,25 @@ async function partAdd(compId, teamId) {
       .single()
   );
 
+  try {
+    await run(
+      sb.from('participation_members').insert(
+        memberIds.map(member_id => ({
+          participation_id: p.id,
+          member_id
+        }))
+      )
+    );
+  } catch (err) {
+    // Jangan tinggalkan keikutsertaan kosong jika anggota gagal tersimpan.
+    await sb.from('participations').delete().eq('id', p.id);
+    throw err;
+  }
+
   if (first?.stage_date) {
     await run(
       sb.from('timeline_events').insert({
         participation_id: p.id,
-        team_id: teamId,
         competition_id: compId,
         stage_id: first.id,
         title: first.name,
@@ -1654,7 +1773,7 @@ async function partAdd(compId, teamId) {
     );
   }
 
-  toast('✅ Tim ditandai sudah mengikuti lomba');
+  toast(`✅ ${memberIds.length} anggota ditandai sudah mengikuti lomba`);
 }
 
 async function partLolos(pid) {
@@ -1679,7 +1798,7 @@ async function partLolos(pid) {
       sb.from('participations')
         .update({ status: 'juara' })
         .eq('id', pid),
-      '🏆 Selamat! Tim ditandai juara / lolos final'
+      '🏆 Selamat! Peserta ditandai juara / lolos final'
     );
     return;
   }
@@ -1694,7 +1813,6 @@ async function partLolos(pid) {
     await run(
       sb.from('timeline_events').insert({
         participation_id: pid,
-        team_id: p.team_id,
         competition_id: p.competition_id,
         stage_id: next.id,
         title: next.name,
@@ -1709,81 +1827,51 @@ async function partLolos(pid) {
   }
 }
 
-/* --- kelola tim (admin) --- */
-function showTeams() {
+/* --- kelola anggota (admin) --- */
+function showMembers() {
   assertAdmin();
-  S.view = { type: 'teams' };
+  S.view = { type: 'members' };
 
   openModal(`
-    <h2 class="text-xl font-extrabold mb-1">Kelola tim</h2>
+    <h2 class="text-xl font-extrabold mb-1">Kelola anggota</h2>
     <p class="text-sm mb-4" style="color:var(--mute)">
-      Tambah tim, ganti nama, dan ganti anggota kapan saja.
+      Tambah anggota, ganti nama atau peran kapan saja.
     </p>
 
-    <form data-form="team-add" class="flex gap-2 mb-4">
-      <input class="input" name="name" placeholder="Nama tim baru" required>
-      <button class="btn btn-primary shrink-0">+ Tim</button>
+    <form data-form="member-add" class="flex gap-2 mb-4">
+      <input class="input" name="name" placeholder="Nama anggota baru" required>
+      <input class="input" style="width:8rem" name="role" placeholder="Peran">
+      <button class="btn btn-primary shrink-0">+ Anggota</button>
     </form>
 
-    <div class="space-y-3">
-      ${S.teams.map(t => `
-        <div class="rounded-xl p-3" style="background:var(--bg)">
-          <div class="flex gap-2 mb-2">
-            <input
-              class="input font-semibold"
-              data-change="team-name"
-              data-id="${t.id}"
-              value="${esc(t.name)}"
-              aria-label="Nama tim"
-            >
-            <button
-              class="btn btn-danger btn-sm shrink-0"
-              data-act="team-del"
-              data-id="${t.id}"
-            >Hapus</button>
-          </div>
-
-          <div class="space-y-1.5 mb-2">
-            ${membersOf(t.id).map(m => `
-              <div class="flex gap-2">
-                <input
-                  class="input"
-                  data-change="member-name"
-                  data-id="${m.id}"
-                  value="${esc(m.name)}"
-                  aria-label="Nama anggota"
-                >
-                <input
-                  class="input"
-                  style="width:8rem"
-                  data-change="member-role"
-                  data-id="${m.id}"
-                  value="${esc(m.role)}"
-                  placeholder="Peran"
-                  aria-label="Peran"
-                >
-                <button
-                  class="btn btn-ghost btn-sm"
-                  data-act="member-del"
-                  data-id="${m.id}"
-                  aria-label="Keluarkan anggota"
-                >✕</button>
-              </div>
-            `).join('') || `
-              <p class="text-xs" style="color:var(--mute)">
-                Belum ada anggota.
-              </p>
-            `}
-          </div>
-
-          <form data-form="member-add" data-id="${t.id}" class="flex gap-2">
-            <input class="input" name="name" placeholder="Nama anggota baru" required>
-            <input class="input" style="width:8rem" name="role" placeholder="Peran">
-            <button class="btn btn-soft btn-sm shrink-0">+ Anggota</button>
-          </form>
+    <div class="space-y-1.5">
+      ${S.members.map(m => `
+        <div class="flex gap-2">
+          <input
+            class="input"
+            data-change="member-name"
+            data-id="${m.id}"
+            value="${esc(m.name)}"
+            aria-label="Nama anggota"
+          >
+          <input
+            class="input"
+            style="width:8rem"
+            data-change="member-role"
+            data-id="${m.id}"
+            value="${esc(m.role)}"
+            placeholder="Peran"
+            aria-label="Peran"
+          >
+          <button
+            class="btn btn-ghost btn-sm"
+            data-act="member-del"
+            data-id="${m.id}"
+            aria-label="Keluarkan anggota"
+          >✕</button>
         </div>
       `).join('') || `
-        <p class="text-sm" style="color:var(--mute)">Belum ada tim.</p>
+        <p class="text-sm" style="color:var(--mute)">Belum ada anggota.</p>
       `}
     </div>
   `, true);
@@ -1834,7 +1922,7 @@ function buildNotifs() {
         id: `ev-${e.id}-${e.event_date}`,
         d,
         comp: e.competition_id,
-        title: `${e.title} dimulai: ${teamName(e.team_id)}`,
+        title: `${e.title} dimulai: ${eventWho(e)}`,
         text:
           (d === 0 ? 'Hari ini!' : `${d} hari lagi (${fmt(e.event_date)})`) +
           ' · ' +
@@ -1903,7 +1991,7 @@ function renderBell() {
             class="w-full text-xs py-2.5"
             style="color:var(--accent)"
             data-act="notif-perm"
-          >Aktifkan notifikasi browser</button>`
+          >Aktifkan notifikasi perangkat</button>`
         : ''
     }
   `;
@@ -1925,12 +2013,7 @@ function announceNotifs() {
         true
       );
 
-      if (
-        'Notification' in window &&
-        Notification.permission === 'granted'
-      ) {
-        new Notification(x.title, { body: x.text });
-      }
+      systemNotify(x.title, x.text, x.id);
     }, 700 + i * 900);
   });
 }
@@ -1961,11 +2044,11 @@ document.addEventListener('click', async e => {
   const id = el.dataset.id;
 
   const adminOnlyActions = new Set([
-    'new-comp', 'edit-comp', 'teams',
+    'new-comp', 'edit-comp', 'members',
     'stage-add', 'stage-del', 'stage-tpl',
     'del-comp', 'part-lolos', 'part-gugur',
-    'part-del', 'team-del', 'member-del',
-    'gh-import'
+    'part-del', 'member-del',
+    'gh-import', 'part-gugur-cancel'
   ]);
 
   if (adminOnlyActions.has(act) && !isAdmin()) {
@@ -2026,9 +2109,9 @@ document.addEventListener('click', async e => {
         showComp(el.dataset.comp);
         break;
 
-      case 'team-filter':
-        S.f.team = id || '';
-        renderTeams();
+      case 'member-filter':
+        S.f.member = id || '';
+        renderMembers();
         renderTimeline();
         break;
 
@@ -2049,8 +2132,8 @@ document.addEventListener('click', async e => {
         showCompForm(id);
         break;
 
-      case 'teams':
-        showTeams();
+      case 'members':
+        showMembers();
         break;
 
       case 'gh-import':
@@ -2074,7 +2157,7 @@ document.addEventListener('click', async e => {
 
       case 'del-comp':
         if (confirm(
-          'Hapus lomba ini beserta semua tahap dan data tim yang mengikutinya?'
+          'Hapus lomba ini beserta semua tahap dan data peserta yang mengikutinya?'
         )) {
           await run(
             sb.from('competitions').delete().eq('id', id),
@@ -2091,20 +2174,20 @@ document.addEventListener('click', async e => {
         break;
 
       case 'part-gugur':
-        if (confirm('Tandai tim ini gugur di lomba ini?')) {
-          await run(
-            sb.from('participations')
-              .update({ status: 'gugur' })
-              .eq('id', id),
-            'Tim ditandai gugur'
-          );
-          await reload();
-        }
+        // Tampilkan kolom alasan; penyimpanan lewat form "part-gugur".
+        $(`form[data-form="part-gugur"][data-id="${id}"]`)
+          ?.classList.remove('hidden');
+        el.closest('div.flex')?.classList.add('hidden');
+        break;
+
+      case 'part-gugur-cancel':
+        el.closest('form').classList.add('hidden');
+        refreshModal();
         break;
 
       case 'part-del':
         if (confirm(
-          'Batalkan keikutsertaan tim ini? Timeline tahap lanjutnya ikut terhapus.'
+          'Batalkan keikutsertaan ini? Timeline tahap lanjutnya ikut terhapus.'
         )) {
           await run(
             sb.from('participations').delete().eq('id', id)
@@ -2113,21 +2196,11 @@ document.addEventListener('click', async e => {
         }
         break;
 
-      case 'team-del':
-        if (confirm(
-          'Hapus tim ini beserta anggota dan keikutsertaannya?'
-        )) {
-          await run(
-            sb.from('teams').delete().eq('id', id)
-          );
-
-          if (S.f.team === id) S.f.team = '';
-
-          await reload();
-        }
-        break;
-
       case 'member-del':
+        if (!confirm(
+          'Keluarkan anggota ini? Ia juga dihapus dari lomba yang diikutinya.'
+        )) break;
+
         await run(
           sb.from('team_members').delete().eq('id', id)
         );
@@ -2165,7 +2238,7 @@ document.addEventListener('submit', async e => {
   const id = form.dataset.id;
 
   if (
-    ['comp', 'part-add', 'team-add', 'member-add']
+    ['comp', 'part-add', 'part-gugur', 'member-add']
       .includes(form.dataset.form) &&
     !isAdmin()
   ) {
@@ -2187,20 +2260,32 @@ document.addEventListener('submit', async e => {
         return;
 
       case 'part-add':
-        await partAdd(id, f.team);
-        break;
-
-      case 'team-add':
-        await run(
-          sb.from('teams').insert({ name: f.name.trim() }),
-          'Tim ditambahkan'
+        await partAdd(
+          id,
+          [...form.querySelectorAll('input[name="member"]:checked')]
+            .map(x => x.value)
         );
         break;
+
+      case 'part-gugur': {
+        const reason = String(f.reason || '').trim();
+        const payload = { status: 'gugur' };
+
+        // Kolom elimination_reason ada di migration-alasan-gugur.sql.
+        if (reason || S.parts.some(p => 'elimination_reason' in p)) {
+          payload.elimination_reason = reason || null;
+        }
+
+        await run(
+          sb.from('participations').update(payload).eq('id', id),
+          'Peserta ditandai gugur'
+        );
+        break;
+      }
 
       case 'member-add':
         await run(
           sb.from('team_members').insert({
-            team_id: id,
             name: f.name.trim(),
             role: f.role || null
           }),
@@ -2226,20 +2311,13 @@ document.addEventListener('change', async e => {
 
   if (!isAdmin()) {
     toast(
-      '⚠️ Akses ditolak. Hanya admin yang dapat mengubah data tim.',
+      '⚠️ Akses ditolak. Hanya admin yang dapat mengubah data anggota.',
       true
     );
     return;
   }
 
   try {
-    if (el.dataset.change === 'team-name' && v) {
-      await run(
-        sb.from('teams').update({ name: v }).eq('id', id),
-        'Nama tim diperbarui'
-      );
-    }
-
     if (el.dataset.change === 'member-name' && v) {
       await run(
         sb.from('team_members').update({ name: v }).eq('id', id),
@@ -2283,6 +2361,13 @@ $('#fStatus').addEventListener('change', e => {
   S.f.status = e.target.value;
   renderTimeline();
 });
+
+/* ---------- PWA / NOTIFIKASI MOBILE ---------- */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
 
 /* ---------- MULAI ---------- */
 (async () => {

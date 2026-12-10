@@ -3,7 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jalur Lomba - Timeline Lomba Tim</title>
+<title>Jalur Lomba - Timeline Lomba</title>
+<meta name="theme-color" content="#0c0e1a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -55,13 +61,6 @@
   .chip.pulse{animation:chipPulse 1.6s infinite}
   @keyframes chipPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,107,138,.5)}50%{box-shadow:0 0 0 6px rgba(255,107,138,0)}}
 
-  /* tingkat lomba (di atas judul) */
-  .lv{display:inline-flex;align-items:center;gap:.35rem;font-size:.7rem;font-weight:700;padding:.22rem .65rem;border-radius:8px;text-transform:uppercase;letter-spacing:.06em}
-  .lv-lokal{background:rgba(141,147,181,.16);color:#b6bbd8}
-  .lv-regional{background:rgba(92,200,255,.15);color:var(--sky)}
-  .lv-nasional{background:rgba(124,131,255,.18);color:#a9aeff}
-  .lv-internasional{background:linear-gradient(90deg,rgba(255,184,77,.22),rgba(255,107,138,.18));color:var(--amber);box-shadow:0 0 18px rgba(255,184,77,.18)}
-
   /* ---------- TIMELINE ---------- */
   .tl{position:relative;padding:8px 0 40px}
   .tl::before{content:'';position:absolute;top:0;bottom:0;left:19px;width:2px;
@@ -111,7 +110,8 @@
 
   /* ---------- NOTIF & TOAST ---------- */
   #notifPanel{transform-origin:top right;animation:popIn .25s ease}
-  .toast{animation:toastIn .4s cubic-bezier(.2,1.2,.3,1);background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem 1rem;box-shadow:0 12px 30px rgba(0,0,0,.45);max-width:340px}
+  .toast{animation:toastIn .4s cubic-bezier(.2,1.2,.3,1);background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem 1rem;box-shadow:0 12px 30px rgba(0,0,0,.45);max-width:100%}
+  @media(min-width:640px){.toast{max-width:340px}}
   .toast.urgent{border-color:var(--rose)}
   .toast.out{animation:toastOut .3s ease forwards}
   @keyframes toastIn{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
@@ -159,9 +159,9 @@
 <div id="app" class="hidden">
   <header class="sticky top-0 z-30 border-b" style="background:rgba(12,14,26,.85);backdrop-filter:blur(10px);border-color:var(--line)">
     <div class="flex items-center gap-3 px-4 h-14">
-      <button class="btn btn-ghost lg:hidden" data-act="toggle-side" aria-label="Buka daftar tim">☰</button>
+      <button class="btn btn-ghost lg:hidden" data-act="toggle-side" aria-label="Buka daftar anggota">☰</button>
       <div class="w-8 h-8 rounded-lg grid place-items-center" style="background:linear-gradient(135deg,var(--accent),var(--sky))">🏁</div>
-      <span class="font-display font-extrabold text-lg">Jalur Lomba</span>
+      <span class="font-display font-extrabold text-lg whitespace-nowrap">Jalur Lomba</span>
       <div class="flex-1"></div>
       <span id="roleBadge" class="chip indigo hidden sm:inline-flex"></span>
       <span id="userEmail" class="text-xs hidden md:block" style="color:var(--mute)"></span>
@@ -169,21 +169,21 @@
         <button class="btn btn-soft relative" data-act="bell" id="bellBtn" aria-label="Notifikasi">🔔
           <span id="bellCount" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] rounded-full text-[10px] font-bold grid place-items-center px-1" style="background:var(--rose);color:#fff"></span>
         </button>
-        <div id="notifPanel" class="hidden absolute right-0 mt-2 w-[340px] max-w-[92vw] panel shadow-2xl overflow-hidden"></div>
+        <div id="notifPanel" class="hidden fixed left-3 right-3 top-[62px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[340px] panel shadow-2xl overflow-hidden"></div>
       </div>
       <button class="btn btn-soft" data-act="logout">Keluar</button>
     </div>
   </header>
 
   <div class="flex flex-col lg:flex-row">
-    <!-- Sidebar tim -->
+    <!-- Sidebar anggota -->
     <aside id="side" class="hidden lg:block w-full lg:w-72 shrink-0 lg:sticky lg:top-14 lg:h-[calc(100vh-56px)] overflow-y-auto border-b lg:border-b-0 lg:border-r p-4" style="border-color:var(--line);background:var(--bg)">
       <div class="flex items-center justify-between mb-3">
-        <h2 class="font-display font-bold">Tim</h2>
-        <button class="btn btn-soft btn-sm admin-only hidden" data-act="teams">Kelola tim</button>
+        <h2 class="font-display font-bold">Anggota</h2>
+        <button class="btn btn-soft btn-sm admin-only hidden" data-act="members">Kelola anggota</button>
       </div>
-      <button class="team-item w-full text-left rounded-xl px-3 py-2 mb-1 text-sm font-medium" data-act="team-filter" data-id="" id="teamAll">Semua lomba</button>
-      <div id="teamList" class="space-y-1"></div>
+      <button class="team-item w-full text-left rounded-xl px-3 py-2 mb-1 text-sm font-medium" data-act="member-filter" data-id="" id="memberAll">Semua lomba</button>
+      <div id="memberList" class="space-y-1"></div>
     </aside>
 
     <!-- Konten -->
@@ -196,16 +196,16 @@
         <button class="btn btn-primary admin-only hidden" data-act="new-comp">+ Tambah lomba</button>
       </div>
 
-      <div class="panel p-3 mb-6 grid grid-cols-1 sm:grid-cols-4 gap-2">
-        <input id="fQ" class="input sm:col-span-2" placeholder="Cari lomba, penyelenggara, tema..." aria-label="Cari lomba">
-        <select id="fLevel" class="input" aria-label="Filter tingkat">
+      <div class="panel p-3 mb-6 grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <input id="fQ" class="input sm:col-span-2" placeholder="Cari lomba, penyelenggara, tantangan..." aria-label="Cari lomba">
+        <select id="fLevel" class="input" aria-label="Filter tingkat lomba">
           <option value="">Semua tingkat</option><option value="lokal">Lokal</option><option value="regional">Regional</option><option value="nasional">Nasional</option><option value="internasional">Internasional</option>
         </select>
         <select id="fStatus" class="input" aria-label="Filter status">
-          <option value="">Semua status</option><option value="belum">Belum diikuti</option><option value="sudah">Sudah diikuti</option><option value="tutup">Segera ditutup (7 hari)</option>
+          <option value="">Semua status</option><option value="belum">Belum diikuti</option><option value="berjalan">Sedang diikuti</option><option value="selesai">Sudah diikuti</option>
         </select>
-        <div class="sm:col-span-4 flex items-center justify-between text-xs" style="color:var(--mute)">
-          <span id="teamFilterNote"></span>
+        <div class="sm:col-span-2 flex flex-wrap items-center justify-between gap-1 text-xs" style="color:var(--mute)">
+          <span id="memberFilterNote"></span>
           <button class="btn btn-ghost btn-sm" data-act="sort" id="sortBtn">Urutan: terbaru di atas</button>
         </div>
       </div>
@@ -223,7 +223,7 @@
   </div>
 </div>
 
-<div id="toasts" class="fixed bottom-4 right-4 z-[60] space-y-2"></div>
+<div id="toasts" class="fixed left-4 right-4 sm:left-auto z-[60] space-y-2" style="bottom:max(1rem,env(safe-area-inset-bottom))"></div>
 
 <script src="app.js"></script>
 </body>
