@@ -1,0 +1,14 @@
+# Used by the Supabase CLI (local development / `supabase db push`). Hosted projects: see README.
+project_id = "competrack"
+
+[db]
+major_version = 15
+
+[auth]
+# Only the one admin account exists (created by scripts/create-admin.mjs); nobody can self-register.
+enable_signup = false
+minimum_password_length = 6
+
+[auth.email]
+enable_signup = false
+enable_confirmations = false
