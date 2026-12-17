@@ -1,58 +1,54 @@
-import { useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import * as THREE from 'three';
-import { TIER_COLORS } from './tokens';
+import { useCallback, useMemo, useState } from 'react';
+import { Canvas } from '@react-three/fiber';
+import { CountryPopover } from './CountryPopover';
+import { buildGlobeNetwork, type CountryNode } from './lib/globeData';
+import type { PublicCompetition } from './types';
+import { useLowPower, usePageHidden, useReducedMotion } from './three/hooks';
+import { SpaceScene } from './three/SpaceScene';
 
-function Scene({ tier }: { tier: number }) {
-  const group = useRef<THREE.Group>(null);
-  const knot = useRef<THREE.Mesh>(null);
-  const target = useMemo(() => new THREE.Color(), []);
-  const mat = useMemo(() => new THREE.MeshStandardMaterial({ color: TIER_COLORS[2], metalness: 0.9, roughness: 0.25 }), []);
-  const chips = useMemo(
-    () => Array.from({ length: window.matchMedia('(max-width:768px)').matches ? 12 : 24 }, () => ({
-      p: [(Math.random() - 0.5) * 18, (Math.random() - 0.5) * 12, Math.random() * 6 - 5] as [number, number, number],
-      s: 0.4 + Math.random(), o: Math.random() * 6,
-    })), []);
-  const chipRefs = useRef<(THREE.Mesh | null)[]>([]);
+interface Props {
+  /** All timeline competitions: the globe aggregates their host countries. */
+  competitions: PublicCompetition[];
+  /** Number of currently visible timeline cards, used by the sticker carousel. */
+  count: number;
+}
 
-  useFrame(({ clock, pointer, size }) => {
-    const t = clock.elapsedTime, wide = size.width > 900;
-    const max = document.documentElement.scrollHeight - window.innerHeight;
-    const pr = max > 0 ? window.scrollY / max : 0;
-    mat.color.lerp(target.set(TIER_COLORS[tier] ?? TIER_COLORS[2]), 0.05);
-    knot.current?.rotation.set(t * 0.25 - pointer.y * 0.3, t * 0.35 + pr * 8, 0);
-    const g = group.current;
-    if (g) {
-      g.rotation.y += (pointer.x * 0.5 - g.rotation.y) * 0.05;
-      g.position.set(wide ? 3.6 : 1.7, (wide ? 0 : 2.7) + Math.sin(pr * Math.PI * 3) * 1.1, 0);
-      g.scale.setScalar(wide ? 1 : 0.5);
-    }
-    chipRefs.current.forEach((m, i) => { if (m) { m.position.y += Math.sin(t * chips[i].s + chips[i].o) * 0.003; m.rotation.x = t * chips[i].s; } });
-  });
+/**
+ * One fixed, full-screen WebGL canvas behind the whole page. It renders the
+ * hero country-network globe, the space sticker background and the timeline
+ * sticker scrollytelling together, so there is only a single renderer/context.
+ */
+export function Hero3DScene({ competitions, count }: Props) {
+  const reduced = useReducedMotion();
+  const lowPower = useLowPower();
+  const hidden = usePageHidden();
+  const [selected, setSelected] = useState<CountryNode | null>(null);
+
+  const network = useMemo(() => buildGlobeNetwork(competitions), [competitions]);
+  const onSelect = useCallback((node: CountryNode) => setSelected(node), []);
+  const onDismiss = useCallback(() => setSelected(null), []);
 
   return (
     <>
-      <ambientLight intensity={0.6} />
-      <pointLight position={[6, 6, 8]} intensity={80} />
-      <group ref={group}>
-        <mesh ref={knot} material={mat}><torusKnotGeometry args={[1.1, 0.32, 140, 18]} /></mesh>
-        <mesh><icosahedronGeometry args={[1.95, 1]} /><meshBasicMaterial color="#ffffff" wireframe transparent opacity={0.12} /></mesh>
-      </group>
-      {chips.map((c, i) => (
-        <mesh key={i} ref={(m) => { chipRefs.current[i] = m; }} position={c.p} scale={[1, 0.7, 0.7]} material={mat}>
-          <sphereGeometry args={[0.1, 10, 8]} />
-        </mesh>
-      ))}
+      <div id="bg" aria-hidden="true">
+        <Canvas
+          dpr={[1, lowPower ? 1.25 : 1.5]}
+          camera={{ position: [0, 0, 10], fov: 45 }}
+          gl={{ alpha: true, antialias: !lowPower, powerPreference: 'high-performance' }}
+          frameloop={reduced || hidden ? 'demand' : 'always'}
+          performance={{ min: 0.5 }}
+        >
+          <SpaceScene
+            reduced={reduced}
+            lowPower={lowPower}
+            count={count}
+            network={network}
+            onSelect={onSelect}
+            onDismiss={onDismiss}
+          />
+        </Canvas>
+      </div>
+      {selected && <CountryPopover node={selected} onClose={onDismiss} />}
     </>
-  );
-}
-
-export function Hero3DScene({ tier }: { tier: number }) {
-  return (
-    <div id="bg" aria-hidden="true">
-      <Canvas dpr={[1, 1.5]} camera={{ position: [0, 0, 10], fov: 45 }} gl={{ alpha: true }} eventSource={document.body} eventPrefix="client">
-        <Scene tier={tier} />
-      </Canvas>
-    </div>
   );
 }

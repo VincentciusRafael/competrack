@@ -132,6 +132,15 @@ for (const relation of PRIVATE_RELATIONS) {
     warnings.push('The database is connected but contains 0 competitions. Run supabase/migrations/20261211000100_competrack_seed_existing_data.sql (or create competitions in the admin area).');
 }
 
+// 6. Archive migration is optional: without it the app simply shows no archive.
+{
+  const { error } = await sb.from('competitions').select('archived_at, archive_reason').limit(1);
+  if (error)
+    warnings.push('Archive columns are missing; run supabase/migrations/20261217000000_competition_archive.sql to enable automatic archiving.');
+  else
+    passes.push('competition archive columns readable');
+}
+
 console.log(passes.map((p) => `✓ ${p}`).join('\n'));
 if (warnings.length) console.log(`\n${warnings.map((w) => `! ${w}`).join('\n')}`);
 if (failures.length) console.log(`\n${failures.map((f) => `✗ ${f}`).join('\n')}`);

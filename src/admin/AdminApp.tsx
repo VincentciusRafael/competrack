@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
-import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { Brand } from '../Brand';
+import { Footer } from '../Footer';
 import { configError, isConfigured } from '../lib/supabase';
 import './admin.css';
 import { CompetitionDetail } from './CompetitionDetail';
@@ -33,7 +35,7 @@ function Layout() {
   return (
     <>
       <header>
-        <Link className="brand" to="/">CompeTrack</Link>
+        <Brand />
         <nav className="ad-nav" aria-label="Admin">
           <NavLink end to="/admin">Dashboard</NavLink>
           <NavLink to="/admin/competitions">Competitions</NavLink>
@@ -65,6 +67,7 @@ export default function AdminApp() {
         </Route>
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>
+      <Footer />
     </UiProvider>
   );
 }

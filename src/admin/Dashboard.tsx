@@ -1,9 +1,38 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { listCompetitions, listMembers, listProgress } from '../lib/api';
 import { isActive } from '../lib/derive';
 import { daysBetween, daysLeftLabel, fmtDate, fmtRange, timeAgo, todayISO } from '../lib/format';
 import { Chip, ErrorBox, Loading, SearchInput, norm, useData } from './ui';
+
+/** A list capped to one page, with a compact pager when there is more to show. */
+function PagedSection<T>({ items, pageSize, label, empty, children }: {
+  items: T[]; pageSize: number; label: string; empty: ReactNode; children(items: T[]): ReactNode;
+}) {
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(items.length / pageSize));
+  const current = Math.min(page, pages - 1);
+  const start = current * pageSize;
+
+  if (items.length === 0) return <>{empty}</>;
+  return (
+    <>
+      {children(items.slice(start, start + pageSize))}
+      {pages > 1 && (
+        <div className="ad-pager">
+          <span className="ad-pager-info">{start + 1}–{Math.min(start + pageSize, items.length)} of {items.length}</span>
+          <div className="ad-pager-btns">
+            <button type="button" className="ad-btn sm" disabled={current === 0}
+              onClick={() => setPage(current - 1)} aria-label={`Previous ${label} page`}>←</button>
+            <span className="ad-pager-page" aria-live="polite">{current + 1} / {pages}</span>
+            <button type="button" className="ad-btn sm" disabled={current === pages - 1}
+              onClick={() => setPage(current + 1)} aria-label={`Next ${label} page`}>→</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 export function Dashboard() {
   const { data, error, reload } = useData(async () => {
@@ -15,14 +44,16 @@ export function Dashboard() {
   if (!data) return <Loading />;
   const { competitions, members, progress } = data;
   const today = todayISO();
-  const active = competitions.filter((c) => isActive(c, today));
-  const upcoming = competitions.filter((c) => c.registration_deadline >= today).sort((a, b) => a.registration_deadline.localeCompare(b.registration_deadline));
-  const noMembers = competitions.filter((c) => c.registrations.length === 0 && isActive(c, today))
+  const live = competitions.filter((c) => !c.archived_at);
+  const archivedCount = competitions.length - live.length;
+  const active = live.filter((c) => isActive(c, today));
+  const upcoming = live.filter((c) => c.registration_deadline >= today).sort((a, b) => a.registration_deadline.localeCompare(b.registration_deadline));
+  const noMembers = live.filter((c) => c.registrations.length === 0 && isActive(c, today))
     .sort((a, b) => (a.registration_deadline >= today ? 0 : 1) - (b.registration_deadline >= today ? 0 : 1) || a.registration_deadline.localeCompare(b.registration_deadline));
   const participating = new Set(progress.filter((p) => p.status === 'active').map((p) => p.member_id)).size;
-  const recent = [...competitions].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 5);
-  const schedule = competitions.flatMap((c) => c.rounds.filter((r) => !r.is_registration && r.start_date && r.start_date >= today).map((r) => ({ c, r })))
-    .sort((a, b) => (a.r.start_date as string).localeCompare(b.r.start_date as string)).slice(0, 6);
+  const recent = [...competitions].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const schedule = live.flatMap((c) => c.rounds.filter((r) => !r.is_registration && r.start_date && r.start_date >= today).map((r) => ({ c, r })))
+    .sort((a, b) => (a.r.start_date as string).localeCompare(b.r.start_date as string));
 
   const needle = q.toLowerCase().trim();
   const hitC = needle ? competitions.filter((c) => [c.title, c.organizer, c.category, c.description].some((x) => norm(x).includes(needle))).slice(0, 6) : [];
@@ -52,6 +83,7 @@ export function Dashboard() {
         <Link className="ad-stat" to="/admin/competitions"><b>{competitions.length}</b><span>Total competitions</span></Link>
         <Link className="ad-stat" to="/admin/members"><b>{members.length}</b><span>Total members</span></Link>
         <Link className="ad-stat" to="/admin/competitions"><b>{active.length}</b><span>Active competitions</span></Link>
+        <Link className="ad-stat" to="/admin/competitions"><b>{archivedCount}</b><span>Archived competitions</span></Link>
         <Link className="ad-stat" to="/admin/members"><b>{participating}</b><span>Members currently participating</span></Link>
         <Link className="ad-stat" to="/admin/competitions"><b>{noMembers.length}</b><span>Competitions without members</span></Link>
       </div>
@@ -68,24 +100,30 @@ export function Dashboard() {
         </section>
         <section className="ad-card">
           <h2>Upcoming registration deadlines</h2>
-          {upcoming.length === 0 ? <p className="ad-muted">No upcoming deadlines.</p> : (
-            <ul className="ad-list">{upcoming.slice(0, 6).map((c) => {
-              const d = daysBetween(today, c.registration_deadline);
-              return <li key={c.id}><Link to={`/admin/competitions/${c.id}`}>{c.title}</Link><span>{fmtDate(c.registration_deadline)} <Chip tone={d <= 3 ? 'bad' : d <= 14 ? 'warn' : 'mute'}>{daysLeftLabel(d)}</Chip></span></li>;
-            })}</ul>
-          )}
+          <PagedSection items={upcoming} pageSize={4} label="upcoming deadlines" empty={<p className="ad-muted">No upcoming deadlines.</p>}>
+            {(rows) => (
+              <ul className="ad-list">{rows.map((c) => {
+                const d = daysBetween(today, c.registration_deadline);
+                return <li key={c.id}><Link to={`/admin/competitions/${c.id}`}>{c.title}</Link><span>{fmtDate(c.registration_deadline)} <Chip tone={d <= 3 ? 'bad' : d <= 14 ? 'warn' : 'mute'}>{daysLeftLabel(d)}</Chip></span></li>;
+              })}</ul>
+            )}
+          </PagedSection>
         </section>
         <section className="ad-card">
           <h2>Upcoming round schedules</h2>
-          {schedule.length === 0 ? <p className="ad-muted">No upcoming rounds are scheduled.</p> : (
-            <ul className="ad-list">{schedule.map(({ c, r }) => <li key={r.id}><span><Link to={`/admin/competitions/${c.id}`}>{c.title}</Link><br /><small className="ad-muted">{r.name}</small></span><span>{fmtRange(r.start_date, r.end_date)}</span></li>)}</ul>
-          )}
+          <PagedSection items={schedule} pageSize={4} label="round schedules" empty={<p className="ad-muted">No upcoming rounds are scheduled.</p>}>
+            {(rows) => (
+              <ul className="ad-list">{rows.map(({ c, r }) => <li key={r.id}><span><Link to={`/admin/competitions/${c.id}`}>{c.title}</Link><br /><small className="ad-muted">{r.name}</small></span><span>{fmtRange(r.start_date, r.end_date)}</span></li>)}</ul>
+            )}
+          </PagedSection>
         </section>
         <section className="ad-card">
           <h2>Recent competition updates</h2>
-          {recent.length === 0 ? <p className="ad-muted">No competitions yet.</p> : (
-            <ul className="ad-list">{recent.map((c) => <li key={c.id}><Link to={`/admin/competitions/${c.id}`}>{c.title}</Link><span className="ad-muted">{timeAgo(c.updated_at)}</span></li>)}</ul>
-          )}
+          <PagedSection items={recent} pageSize={4} label="recent updates" empty={<p className="ad-muted">No competitions yet.</p>}>
+            {(rows) => (
+              <ul className="ad-list">{rows.map((c) => <li key={c.id}><Link to={`/admin/competitions/${c.id}`}>{c.title}</Link><span className="ad-muted">{timeAgo(c.updated_at)}</span></li>)}</ul>
+            )}
+          </PagedSection>
         </section>
       </div>
     </>

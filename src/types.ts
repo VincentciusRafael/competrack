@@ -6,12 +6,19 @@ export type Level = 'regional' | 'national' | 'international';
 export type TierIndex = 1 | 2 | 3;
 export type QualStatus = 'pending' | 'qualified' | 'not_qualified';
 export type RegStatus = 'active' | 'eliminated' | 'completed';
+/** Why a competition left the active timeline. */
+export type ArchiveReason = 'timeline_ended' | 'eliminated';
 
 /* ---------- database rows ---------- */
 export interface Competition {
   id: string; title: string; organizer: string; category: string; level: Level | null; description: string;
   ratio: AspectRatioType; registration_deadline: string; poster_url: string | null; poster_lines: string[];
   poster_color_a: string; poster_color_b: string; poster_tag: string; created_at: string; updated_at: string;
+  /** Set by the database archive job; the row is deleted 30 days later. */
+  archived_at?: string | null;
+  archive_reason?: ArchiveReason | null;
+  /** Optional host country (ISO code or name). Read when present; never required. */
+  host_country?: string | null;
 }
 export interface RoundTask { id: string; round_id: string; label: string; done: boolean; sort_order: number }
 export interface Round {
@@ -56,4 +63,11 @@ export interface PublicCompetition {
   title: string; organizer: string; category: string; ratio: AspectRatioType; description: string;
   status: OutcomeStatus; placement?: string; evaluationNote?: string;
   stages: PublicStage[]; links: [label: string, url: string][]; img: string;
+  /** Earliest competition date (YYYY-MM-DD) used for sorting and the globe route. */
+  date: string;
+  /** Resolved host country code (ISO alpha-2 or GLOBAL) for the hero globe. */
+  country: string;
+  /** Non-null when the competition has left the active timeline. */
+  archivedAt: string | null;
+  archiveReason: ArchiveReason | null;
 }

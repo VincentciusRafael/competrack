@@ -92,6 +92,12 @@ export const fetchPublicData = async () => {
 
   if (compRes.status === 'rejected') throw compRes.reason;
 
+  // Archived competitions leave the active timeline but stay readable in the archive section.
+  const split = (list: CompetitionFull[]) => ({
+    competitions: list.filter((c) => !c.archived_at),
+    archived: list.filter((c) => !!c.archived_at),
+  });
+
   // Keep whichever aggregate view succeeded. A single broken view must not
   // throw away the live data the other one still provides.
   const roundStats: RoundStat[] = roundRes.status === 'fulfilled' ? roundRes.value : [];
@@ -108,7 +114,7 @@ export const fetchPublicData = async () => {
     console.warn(`Public aggregate view(s) unavailable: ${failedViews.join(', ')}`, ...reasons);
     const partial = roundStats.length > 0 || compStats.length > 0;
     return {
-      competitions: compRes.value,
+      ...split(compRes.value),
       roundStats,
       compStats,
       warning: partial
@@ -118,7 +124,7 @@ export const fetchPublicData = async () => {
   }
 
   return {
-    competitions: compRes.value,
+    ...split(compRes.value),
     roundStats,
     compStats,
     warning: '',
@@ -134,6 +140,8 @@ export interface SavePayload {
 }
 export const saveCompetition = async (p: SavePayload): Promise<string> => ok(await supabase.rpc('save_competition', { p }));
 export const deleteCompetition = async (id: string) => { ok(await supabase.from('competitions').delete().eq('id', id)); };
+/** Returns an archived competition to the active timeline and restarts nothing (archived_at is cleared). */
+export const restoreCompetition = async (id: string) => { ok(await supabase.from('competitions').update({ archived_at: null, archive_reason: null }).eq('id', id)); };
 
 /* ---------- members ---------- */
 /** Only the two member identity fields are read/written by the app. Legacy v1 columns stay in the table for data preservation. */

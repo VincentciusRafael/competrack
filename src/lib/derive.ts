@@ -1,4 +1,5 @@
 import { P } from '../poster';
+import { resolveCompetitionCountry } from './globeData';
 import { DEFAULT_THEME, LEVELS } from '../tokens';
 import type { CompetitionFull, PublicCompetition, PublicStage, Round, StageState } from '../types';
 import type { CompStat, RoundStat } from './api';
@@ -61,6 +62,8 @@ export function toPublic(c: CompetitionFull, rs: Map<string, RoundStat>, cs: Com
     placement: passed ? (results.length ? results[0] + (results.length > 1 ? ` +${results.length - 1}` : '') : undefined) : undefined,
     evaluationNote: failed ? (cs?.notes ?? []).join('\n\n') : undefined,
     stages, links: c.links.map((l) => [l.label, l.url] as [string, string]), img: posterFor(c),
+    date: sortKey(c), country: resolveCompetitionCountry(c),
+    archivedAt: c.archived_at ?? null, archiveReason: c.archive_reason ?? null,
   };
 }
 
@@ -68,7 +71,8 @@ export const buildPublicList = (cs: CompetitionFull[], roundStats: RoundStat[], 
   const rs = new Map(roundStats.map((r) => [r.round_id, r]));
   const st = new Map(compStats.map((s) => [s.competition_id, s]));
   const today = todayISO();
-  return [...cs].sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || a.created_at.localeCompare(b.created_at)).map((c) => toPublic(c, rs, st.get(c.id), today));
+  // Newest competition first; created_at breaks ties so the order is stable.
+  return [...cs].sort((a, b) => sortKey(b).localeCompare(sortKey(a)) || b.created_at.localeCompare(a.created_at)).map((c) => toPublic(c, rs, st.get(c.id), today));
 };
 
 /* ---------- admin helpers ---------- */

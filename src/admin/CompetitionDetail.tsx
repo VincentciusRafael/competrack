@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   addRegistrations, deleteCompetition, errMsg, getCompetition, listHistory, listMembers, listProgress, listResults,
-  removeRegistration, setFinalResult, setQualification,
+  removeRegistration, restoreCompetition, setFinalResult, setQualification,
 } from '../lib/api';
 import { levelLabel } from '../lib/derive';
 import { roundDates } from '../lib/derive';
-import { daysBetween, daysLeftLabel, fmtDate, fmtDateTime, STATUS_LABEL, todayISO } from '../lib/format';
+import { archiveDaysLeft, archiveExpiryDate, daysBetween, daysLeftLabel, fmtDate, fmtDateTime, STATUS_LABEL, todayISO } from '../lib/format';
 import type { CompetitionFull, HistoryRow, Member, Progress, QualStatus, Round, RoundResult } from '../types';
 import { Chip, ErrorBox, Field, Loading, MemberPicker, Modal, QualChip, RegChip, useConfirm, useData, useToast } from './ui';
 
@@ -68,6 +68,7 @@ export function CompetitionDetail() {
       <div className="ad-bar">
         <div className="grow"><h1 className="gt" style={{ margin: 0 }}>{c.title}</h1>
           <p className="ad-sub" style={{ margin: '4px 0 0' }}>{[c.organizer, c.category, c.level ? levelLabel(c) : ''].filter(Boolean).join(' · ')}</p></div>
+        {c.archived_at && <button className="ad-btn" onClick={() => run(() => restoreCompetition(c.id), 'Competition restored to the active timeline.')}>Restore</button>}
         <Link className="ad-btn pri" to={`/admin/competitions/${c.id}/edit`}>Edit</Link>
         <button className="ad-btn danger" onClick={del}>Delete</button>
       </div>
@@ -77,6 +78,13 @@ export function CompetitionDetail() {
           <h2>Overview</h2>
           <p style={{ marginTop: 0 }}>{c.description || <span className="ad-muted">No description.</span>}</p>
           <p>Registration deadline: <strong>{fmtDate(c.registration_deadline)}</strong> {dl >= 0 ? <Chip tone={dl <= 3 ? 'bad' : dl <= 14 ? 'warn' : 'mute'}>{daysLeftLabel(dl)}</Chip> : <Chip tone="mute">Closed</Chip>}</p>
+          {c.archived_at && (
+            <p className="ad-archive-note">
+              <Chip tone="warn">Archived</Chip>{' '}
+              {c.archive_reason === 'eliminated' ? 'All participants were eliminated.' : 'The competition timeline ended.'}{' '}
+              It will be deleted automatically on <strong>{fmtDate(archiveExpiryDate(c.archived_at))}</strong> ({archiveDaysLeft(c.archived_at)} day(s) left).
+            </p>
+          )}
           {c.links.length > 0 && <div className="lk" style={{ marginTop: 8 }}>{c.links.map((l) => <a key={l.id} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</div>}
         </section>
         <section className="ad-card">
