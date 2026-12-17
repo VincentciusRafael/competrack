@@ -5,14 +5,15 @@ Stack: React 18, TypeScript, Vite, React Router (hash routes), Framer Motion, Re
 
 ## 1. Set up Supabase (once)
 1. Create a Supabase project. (Use the project that has/will have the **v2** schema. The old `competrack` project uses the v1 tables `competition_stages`/`participations` and is not compatible — the app will report PGRST205 errors if pointed at it.)
-2. Run the five files in `supabase/migrations/` **in order** (SQL editor, or `supabase db push`):
+2. Run the six files in `supabase/migrations/` **in order** (SQL editor, or `supabase db push`):
    - `…_competrack_schema.sql` – tables, RLS, progression engine, reminder engine, daily pg_cron job
    - `…_seed_existing_data.sql` – imports the six original competitions (and "Nia" as a member with the original outcomes). Only runs on an empty database.
    - `…_fix_view_security.sql` – makes the aggregate views readable through the API and grants them to visitors. **Required**: without it the public timeline and admin pages fail with `permission denied`, and live round results fall back to scheduled dates.
    - `…_service_role_grants.sql` – restores the grants the server-side `create-admin` script needs after Supabase's 2026 Data API grants change. Safe to re-run. (It only grants the trusted server-side `service_role`; browser roles are unchanged.)
    - `…_member_two_fields.sql` – documents the two-field member model (name/nickname + NIM) and indexes NIM for lookup. Additive and safe to re-run; legacy member columns and rows are left untouched.
+   - `…_competition_archive.sql` – adds `archived_at`/`archive_reason`, archives competitions when their timeline ends or every participant is eliminated, deletes archives after 30 days, and schedules the daily `competrack-archive-maintenance` pg_cron job. Additive and safe to re-run.
 3. Dashboard → **Authentication → Providers → Email**: turn **off** "Allow new users to sign up" (the only account is the admin).
-4. Dashboard → **Database → Extensions**: make sure **pg_cron** is enabled (the schema file tries to enable it and schedule `competrack-deadline-reminders`, daily 00:10 UTC = 07:10 WIB).
+4. Dashboard → **Database → Extensions**: make sure **pg_cron** is enabled (the migrations try to enable it and schedule `competrack-deadline-reminders` daily at 00:10 UTC = 07:10 WIB and `competrack-archive-maintenance` daily at 00:20 UTC = 07:20 WIB).
 5. Create the admin account (uses the service-role key **on your machine only**; nothing is stored or shipped):
    ```
    SUPABASE_URL=https://<ref>.supabase.co SUPABASE_SERVICE_ROLE_KEY=<service role key> ADMIN_PASSWORD=070503 npm run create-admin
@@ -32,6 +33,13 @@ npm install
 npm run dev                    # or: npm run build
 ```
 Public site: `/#/`  ·  Admin: `/#/admin` (login at `/#/admin/login`).
+
+## UI & 3D
+- Stack: React 18 + Vite + TypeScript front end, Supabase data/auth layer, Three.js through React Three Fiber.
+- Brand assets live in `public/assets/` (`Logo.png`, `1.jpeg` … `12.jpeg`). The navbar logo and the 3D textures are masked in the browser: only the near-black region *connected to the image border* is cleared, so the white die-cut outlines and enclosed artwork survive.
+- A single fixed WebGL canvas renders the hero country-network globe, the sticker star field and the scroll-driven timeline sticker carousel (zig-zag, repeating 1-2-3 pattern). It is lazy-loaded, caps DPR, uses smaller textures on mobile, pauses in background tabs and renders statically with `prefers-reduced-motion`.
+- The globe is a dotted wireframe sphere with glowing orbital rings. Country pins come from the timeline data, flight-path arcs follow the countries in chronological order, hovering magnifies a node with a subtle camera zoom, and clicking opens a Y2K details panel. The database has no host-country column, so `src/lib/globeData.ts` reads an optional `host_country` when present and otherwise resolves the country from documented organizer/city/currency hints (falling back to a neutral Global/Online hub). Nothing is written back to Supabase.
+- The public timeline is sorted newest first by competition date.
 
 ## How it works
 - **One admin role.** `public.admin_users` holds at most one row; RLS everywhere checks `is_admin()`. Visitors can only read competitions, rounds, checklists, links and two aggregate views (no member data).

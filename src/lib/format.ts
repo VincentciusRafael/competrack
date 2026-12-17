@@ -28,5 +28,12 @@ export const timeAgo = (ts: string): string => {
   return fmtDate(ts.slice(0, 10));
 };
 export const daysLeftLabel = (d: number): string => (d < 0 ? `${-d} day${d === -1 ? '' : 's'} ago` : d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : `in ${d} days`);
+
+/** Archived competitions are deleted 30 days after archived_at (matches the SQL job). */
+export const ARCHIVE_RETENTION_DAYS = 30;
+export const archiveExpiryDate = (archivedAt: string): string =>
+  new Date(new Date(archivedAt).getTime() + ARCHIVE_RETENTION_DAYS * 86400000).toISOString().slice(0, 10);
+export const archiveDaysLeft = (archivedAt: string): number =>
+  Math.max(0, Math.ceil((new Date(archiveExpiryDate(archivedAt)).getTime() - Date.now()) / 86400000));
 export const STATUS_LABEL = { pending: 'Pending', qualified: 'Qualified', not_qualified: 'Not qualified' } as const;
 export const REG_LABEL = { active: 'In progress', eliminated: 'Not qualified', completed: 'Completed' } as const;
